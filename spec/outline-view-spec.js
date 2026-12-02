@@ -1123,6 +1123,7 @@ describe("outline-view", () => {
     });
 
     it("follows the workspace center while the outline dock has focus", async () => {
+      view.toggleFocus();
       const center = lumine.workspace.getCenter();
       expect(lumine.workspace.getActivePaneContainer()).not.toBe(center);
 

@@ -88,33 +88,20 @@ describe("Outline service and pane lifetime audit", () => {
   });
   it("does not reveal an old view while its real pane retirement is pending", async () => {
     view = main.getOutlineView();
-    const gate = deferred(),
-      arrived = deferred(),
-      closeGate = deferred();
-    const open = lumine.workspace.open.bind(lumine.workspace);
-    spyOn(lumine.workspace, "open").and.callFake(async (item, options) => {
-      const value = await open(item, options);
-      if (item === view) {
-        arrived.resolve();
-        await gate.promise;
-      }
-      return value;
-    });
-    const opening = view.show();
-    work.push(opening);
-    await arrived.promise;
+    const closeGate = deferred();
+    expect(view.show()).toBeTrue();
     const pane = lumine.workspace.paneForItem(view);
     const close = pane.onWillDestroyItem(({ item }) =>
       item === view ? closeGate.promise : undefined,
     );
     leases.push(close);
-    const activate = spyOn(view, "activate").and.callThrough();
     const closing = main.deactivate();
     work.push(closing);
     expect(main.subscriptions).toBeNull();
-    gate.resolve();
-    await opening;
-    expect(activate).not.toHaveBeenCalled();
+    const dock = lumine.workspace.paneContainerForItem(view);
+    dock.hide();
+    expect(view.show()).toBeFalse();
+    expect(dock.isVisible()).toBeFalse();
     closeGate.resolve();
     await closing;
   });
@@ -133,27 +120,23 @@ describe("Outline service and pane lifetime audit", () => {
     await closing;
     expect(main.getOutlineView()).toBe(replacement);
   });
-  it("removes only its owned item when actual Core placement completes after retirement", async () => {
-    view = main.getOutlineView();
+  it("shows a loading view immediately without stealing focus while symbols arrive", async () => {
     const gate = deferred(),
-      arrived = deferred();
-    const open = lumine.workspace.open.bind(lumine.workspace);
-    spyOn(lumine.workspace, "open").and.callFake(async (item, options) => {
-      if (item === view) {
-        arrived.resolve();
-        await gate.promise;
-      }
-      return open(item, options);
-    });
-    const opening = view.show();
-    work.push(opening);
-    await arrived.promise;
-    const closing = main.deactivate();
-    work.push(closing);
-    await closing;
-    gate.resolve();
-    await opening;
-    expect(lumine.workspace.paneForItem(view)).toBeUndefined();
+      payload = registry();
+    const symbols = payload.peekFileSymbolTree();
+    payload.peekFileSymbolTree = () => null;
+    payload.getFileSymbolTree = () => gate.promise;
+    provide(payload);
+    view = main.getOutlineView();
+    const focused = document.activeElement;
+    expect(view.show()).toBeTrue();
+    expect(lumine.workspace.paneContainerForItem(view).isVisible()).toBeTrue();
+    expect(view.element.querySelector("[role=status]").textContent).toBe("Loading symbols…");
+    expect(document.activeElement).toBe(focused);
+    gate.resolve(symbols);
+    await conditionPromise(() => view.element.querySelector("li.outline-view-entry"));
+    expect(view.element.querySelector("[role=status]")).toBeNull();
+    expect(document.activeElement).toBe(focused);
   });
   it("emits destruction once for repeated calls on an actual Etch view", async () => {
     view = main.getOutlineView();
