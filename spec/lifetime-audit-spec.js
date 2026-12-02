@@ -138,6 +138,24 @@ describe("Outline service and pane lifetime audit", () => {
     expect(view.element.querySelector("[role=status]")).toBeNull();
     expect(document.activeElement).toBe(focused);
   });
+  it("settles loading when an edit invalidates the first response", async () => {
+    const gate = deferred(),
+      payload = registry();
+    const symbols = payload.peekFileSymbolTree();
+    payload.peekFileSymbolTree = () => null;
+    payload.getFileSymbolTree = () => gate.promise;
+    provide(payload);
+    view = main.getOutlineView();
+    expect(view.show()).toBeTrue();
+    expect(view.element.querySelector(".dock-loading")).not.toBeNull();
+
+    editor.setText("new content");
+    gate.resolve(symbols);
+    await conditionPromise(() => !view.element.querySelector(".dock-loading"));
+
+    expect(view.element.querySelector("li.outline-view-entry")).toBeNull();
+    expect(view.element.textContent).toContain("Symbol information is unavailable.");
+  });
   it("emits destruction once for repeated calls on an actual Etch view", async () => {
     view = main.getOutlineView();
     const destroyed = jasmine.createSpy("destroyed");
