@@ -978,29 +978,35 @@ describe("outline-view", () => {
         expect(selectedName()).toBeUndefined();
       });
 
-      it("keeps the source editor when it changes while Alt navigation clears search", async () => {
+      it("keeps the newer editor active when Alt navigation finishes clearing search", async () => {
         view.setSelectedSymbol(registry.symbols[1].children[0]);
-        let completeClearSearch;
-        spyOn(view, "clearSearch").and.returnValue(
-          new Promise((resolve) => {
-            completeClearSearch = resolve;
-          }),
-        );
-        const activate = spyOn(view, "activateSelectedEntry").and.callThrough();
-        lumine.commands.dispatch(
+        const clearing = Promise.withResolvers();
+        const clearSearch = spyOn(view, "clearSearch").and.returnValue(clearing.promise);
+        const position = editor.getCursorBufferPosition();
+        const navigation = lumine.commands.dispatch(
           view.refs.scroller,
           "outline-view:activate-selected-entry-clear-search",
         );
-        const navigation = activate.calls.mostRecent().returnValue;
-        const nextEditor = await lumine.workspace.open();
-        expect(view.activeEditor).toBe(nextEditor);
+        let nextEditor;
+        try {
+          if (clearSearch.calls.count() !== 1)
+            throw new Error("Alt navigation did not enter the delayed search clear.");
+          nextEditor = await lumine.workspace.open();
+          expect(view.activeEditor).toBe(nextEditor);
+          const open = spyOn(lumine.workspace, "open").and.callThrough();
 
-        completeClearSearch();
-        await navigation;
-        await waitForEditorFocus([4, 2]);
+          clearing.resolve();
+          await navigation;
 
-        expect(lumine.workspace.getCenter().getActivePaneItem()).toBe(editor);
-        expect(nextEditor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
+          expect(open).not.toHaveBeenCalled();
+          expect(lumine.workspace.getCenter().getActivePaneItem()).toBe(nextEditor);
+          expect(editor.getCursorBufferPosition().isEqual(position)).toBe(true);
+          expect(nextEditor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
+        } finally {
+          clearing.resolve();
+          await Promise.allSettled([navigation]);
+          nextEditor?.destroy();
+        }
       });
 
       for (const route of ["keyboard", "click"]) {

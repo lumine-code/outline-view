@@ -138,6 +138,74 @@ describe("Outline service and pane lifetime audit", () => {
     expect(view.element.querySelector("[role=status]")).toBeNull();
     expect(document.activeElement).toBe(focused);
   });
+  it("does not reopen the previous editor after a symbol action clears search", async () => {
+    const payload = registry();
+    provide(payload);
+    view = main.getOutlineView();
+    const clearing = deferred();
+    spyOn(view, "clearSearch").and.returnValue(clearing.promise);
+    const action = view.activateSymbol(payload.peekFileSymbolTree()[0], { clearSearch: true });
+    work.push(action);
+    const replacement = await lumine.workspace.open();
+    try {
+      expect(view.activeEditor).toBe(replacement);
+      const open = spyOn(lumine.workspace, "open").and.callThrough();
+      const cursor = spyOn(editor, "setCursorBufferPosition");
+      clearing.resolve();
+      await action;
+      expect(open).not.toHaveBeenCalled();
+      expect(cursor).not.toHaveBeenCalled();
+      expect(lumine.workspace.getCenter().getActivePaneItem()).toBe(replacement);
+    } finally {
+      replacement.destroy();
+    }
+  });
+  it("cancels a pending symbol reveal when a different editor takes ownership", async () => {
+    const payload = registry();
+    provide(payload);
+    view = main.getOutlineView();
+    const workspace = lumine.workspace;
+    const open = workspace.open.bind(workspace);
+    const opening = deferred();
+    let signal;
+    spyOn(workspace, "open").and.callFake((target, options) => {
+      if (target !== editor) return open(target, options);
+      signal = options.signal;
+      return opening.promise;
+    });
+    const action = view.moveEditorToSymbol(payload.peekFileSymbolTree()[0]);
+    work.push(action);
+    const replacement = await workspace.open();
+    try {
+      expect(view.activeEditor).toBe(replacement);
+      expect(signal.aborted).toBe(true);
+      const cursor = spyOn(editor, "setCursorBufferPosition");
+      const scroll = spyOn(editor, "scrollToZone");
+      const focus = spyOn(lumine.views.getView(editor), "focus");
+      opening.resolve(editor);
+      await action;
+      expect(cursor).not.toHaveBeenCalled();
+      expect(scroll).not.toHaveBeenCalled();
+      expect(focus).not.toHaveBeenCalled();
+    } finally {
+      replacement.destroy();
+    }
+  });
+  it("ignores a captured symbol position when the same editor changes during reveal", async () => {
+    const payload = registry();
+    provide(payload);
+    view = main.getOutlineView();
+    const opening = deferred();
+    spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
+    const action = view.moveEditorToSymbol(payload.peekFileSymbolTree()[0]);
+    work.push(action);
+    editor.setText("changed after selection");
+    const cursor = spyOn(editor, "setCursorBufferPosition");
+    opening.resolve(editor);
+    await action;
+    expect(view.activeEditor).toBe(editor);
+    expect(cursor).not.toHaveBeenCalled();
+  });
   it("settles loading when an edit invalidates the first response", async () => {
     const gate = deferred(),
       payload = registry();
