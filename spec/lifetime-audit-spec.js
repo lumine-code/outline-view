@@ -173,7 +173,7 @@ describe("Outline service and pane lifetime audit", () => {
       signal = options.signal;
       return opening.promise;
     });
-    const action = view.moveEditorToSymbol(payload.peekFileSymbolTree()[0]);
+    const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);
     const replacement = await workspace.open();
     try {
@@ -191,18 +191,36 @@ describe("Outline service and pane lifetime audit", () => {
       replacement.destroy();
     }
   });
-  it("ignores a captured symbol position when the same editor changes during reveal", async () => {
+  it("releases a pending reveal when its symbol registry withdraws", async () => {
+    const payload = registry();
+    const edge = provide(payload);
+    view = main.getOutlineView();
+    const opening = deferred();
+    const open = spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
+    const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
+    work.push(action);
+    const cursor = spyOn(editor, "setCursorBufferPosition");
+    edge.dispose();
+    expect(open.calls.mostRecent().args[1].signal.aborted).toBeTrue();
+    await action;
+    opening.resolve(editor);
+    await Promise.resolve();
+    expect(cursor).not.toHaveBeenCalled();
+  });
+  it("releases a pending reveal immediately when the same editor changes", async () => {
     const payload = registry();
     provide(payload);
     view = main.getOutlineView();
     const opening = deferred();
-    spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
-    const action = view.moveEditorToSymbol(payload.peekFileSymbolTree()[0]);
+    const open = spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
+    const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);
     editor.setText("changed after selection");
     const cursor = spyOn(editor, "setCursorBufferPosition");
-    opening.resolve(editor);
+    expect(open.calls.mostRecent().args[1].signal.aborted).toBeTrue();
     await action;
+    opening.resolve(editor);
+    await Promise.resolve();
     expect(view.activeEditor).toBe(editor);
     expect(cursor).not.toHaveBeenCalled();
   });
@@ -238,11 +256,11 @@ describe("Outline service and pane lifetime audit", () => {
     payload.getFileSymbolTree = () => gate.promise;
     provide(payload);
     const buffer = editor.getBuffer();
-    const before = buffer.emitter.listenerCountForEventName("did-change-text");
+    const before = buffer.emitter.listenerCountForEventName("did-apply-changes");
     view = main.getOutlineView();
-    expect(buffer.emitter.listenerCountForEventName("did-change-text")).toBeGreaterThan(before);
+    expect(buffer.emitter.listenerCountForEventName("did-apply-changes")).toBeGreaterThan(before);
     await view.destroy();
-    expect(buffer.emitter.listenerCountForEventName("did-change-text")).toBe(before);
+    expect(buffer.emitter.listenerCountForEventName("did-apply-changes")).toBe(before);
     expect(editor.isDestroyed()).toBe(false);
     gate.resolve([]);
   });

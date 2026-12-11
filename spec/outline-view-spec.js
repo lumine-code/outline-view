@@ -578,18 +578,18 @@ describe("outline-view", () => {
         const symbol = view.symbolForElement(target);
         const scroller = view.refs.scroller;
         const position = [scroller.scrollTop, scroller.scrollLeft];
-        const move = spyOn(view, "moveEditorToSymbol").and.resolveTo();
+        const activate = spyOn(view, "activateSymbol").and.callThrough();
+        const open = spyOn(lumine.workspace, "open").and.resolveTo(editor);
+        const move = spyOn(editor, "setCursorBufferPosition");
         const reveal = spyOn(lumine.scrollbars, "reveal").and.callFake(() => {
           view.setSelectedSymbol(registry.symbols[0], { scroll: false });
         });
         target.querySelector(".name").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        await Promise.resolve();
+        expect(activate).toHaveBeenCalledOnceWith(symbol, { addCursor: false, clearSearch: false });
+        await activate.calls.mostRecent().returnValue;
         expect(reveal).toHaveBeenCalledOnceWith(scroller);
-        expect(move).toHaveBeenCalledTimes(1);
-        const [acceptedSymbol, options, acceptedEditor] = move.calls.mostRecent().args;
-        expect(acceptedSymbol).toBe(symbol);
-        expect(options).toEqual({ addCursor: false, clearSearch: false });
-        expect(acceptedEditor).toBe(editor);
+        expect(open.calls.mostRecent().args[0]).toBe(editor);
+        expect(move).toHaveBeenCalledOnceWith(symbol.position, { autoscroll: false });
         expect([scroller.scrollTop, scroller.scrollLeft]).toEqual(position);
       });
 
@@ -621,7 +621,7 @@ describe("outline-view", () => {
 
       it("ignores foreign rows and native controls without reporting navigation", () => {
         const reveal = spyOn(lumine.scrollbars, "reveal");
-        const move = spyOn(view, "moveEditorToSymbol");
+        const move = spyOn(view, "activateSymbol");
         const foreign = document.createElement("li");
         foreign.className = "outline-view-entry";
         view.element.appendChild(foreign);
@@ -1285,10 +1285,11 @@ describe("outline-view", () => {
       registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
       const previous = view.populateForEditor(editor);
       const current = view.populateForEditor(editor);
+      await previous;
       pending[1](registry.symbols);
       await current;
       pending[0](null);
-      await previous;
+      await flushMicrotasks();
       expect(names()).toEqual(["alpha", "Beta", "gamma"]);
       expect(view.symbols).toBe(registry.symbols);
     });
