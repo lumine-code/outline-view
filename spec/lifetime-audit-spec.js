@@ -276,6 +276,7 @@ describe("Outline service and pane lifetime audit", () => {
       return allocation;
     });
     try {
+      view.symbols[0].icon = "flame";
       await view.update();
       await Promise.allSettled(work);
       expect(allocations.length).toBeGreaterThan(0);

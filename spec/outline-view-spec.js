@@ -254,6 +254,46 @@ describe("outline-view", () => {
       expect(alphaIcon.classList).toContain("icon-gear");
     });
 
+    it("keeps icon applications across updates to the same elements and targets", async () => {
+      await view.update();
+      const icon = entryNamed("alpha").querySelector(".outline-symbol-icon");
+      const apply = spyOn(lumine.icons, "applyTo").and.callThrough();
+
+      await view.update();
+      await view.update();
+
+      expect(entryNamed("alpha").querySelector(".outline-symbol-icon")).toBe(icon);
+      expect(icon.classList).toContain("icon-gear");
+      expect(
+        apply.calls.allArgs().filter(([, target]) => target.context === "outline-view"),
+      ).toEqual([]);
+    });
+
+    it("replaces a reused icon's changed target and disposes removed and retired icons", async () => {
+      await view.update();
+      const alpha = entryNamed("alpha").querySelector(".outline-symbol-icon");
+      const beta = entryNamed("Beta").querySelector(".outline-symbol-icon");
+      const apply = spyOn(lumine.icons, "applyTo").and.callThrough();
+
+      registry.symbols[0].icon = "flame";
+      await view.update();
+
+      expect(entryNamed("alpha").querySelector(".outline-symbol-icon")).toBe(alpha);
+      expect(alpha.classList).toContain("icon-flame");
+      expect(alpha.classList).not.toContain("icon-gear");
+      expect(
+        apply.calls.allArgs().filter(([, target]) => target.context === "outline-view"),
+      ).toEqual([[alpha, { name: "flame", context: "outline-view" }, { setData: false }]]);
+
+      registry.symbols.pop();
+      await view.update();
+      expect(entryNamed("Beta")).toBeUndefined();
+      expect(beta.classList).not.toContain("icon-puzzle");
+
+      await view.destroy();
+      expect(alpha.classList).not.toContain("icon-flame");
+    });
+
     it("uses and live-updates the shared kind icon registry", async () => {
       const beta = Array.from(view.element.querySelectorAll(".name-inner")).find(
         (element) => element.textContent === "Beta",
