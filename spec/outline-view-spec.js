@@ -150,6 +150,40 @@ describe("outline-view", () => {
     expect(view.searchMatcherCache.matcher).toBe(matcher);
   });
 
+  it("reuses outline membership and skips unrelated rows until tracked coordinates change", () => {
+    const outline = mainModule.getOutlineView();
+    const owner = lumine.workspace.buildTextEditor();
+    let position = new Point(1234, 1);
+    const source = {
+      getLastCursor: () => ({ getBufferPosition: () => position }),
+      getBuffer: () => owner.getBuffer(),
+    };
+    const symbols = Array.from({ length: 4096 }, (_, row) => ({
+      name: String(row),
+      range: new Range([row, 0], [row, 8]),
+      children: [],
+    }));
+    try {
+      outline.symbols = symbols;
+      const membership = spyOn(outline, "shouldIgnoreSymbol").and.callThrough();
+      const contains = spyOn(Range.prototype, "containsPoint").and.callThrough();
+      for (let index = 0; index < 10; index++) {
+        expect(outline.getActiveSymbolForEditor(source)).toBe(symbols[1234]);
+      }
+      expect(membership.calls.count()).toBe(symbols.length);
+      expect(contains.calls.count()).toBeLessThan(symbols.length);
+      for (const symbol of symbols) {
+        symbol.range.start.row += 512;
+        symbol.range.end.row += 512;
+      }
+      source.getBuffer().append("\n".repeat(512));
+      position = new Point(1746, 1);
+      expect(outline.getActiveSymbolForEditor(source)).toBe(symbols[1234]);
+    } finally {
+      owner.destroy();
+    }
+  });
+
   describe("workspace serialization", () => {
     it("restores one view and wires a symbol registry delivered later", async () => {
       await lumine.packages.deactivatePackage("outline-view");
