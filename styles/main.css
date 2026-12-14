@@ -129,7 +129,12 @@
   flex: none;
 }
 
-.outline-view .outline-view-option.list-item:is(:hover, [data-context-menu-hover]) {
+.outline-view
+  .outline-view-option.list-item:is(
+    :hover:where(:not([data-scroll-hover-muted] *)),
+    [data-scroll-hover],
+    [data-context-menu-hover]
+  ) {
   background-image: linear-gradient(var(--outline-shader), var(--outline-shader));
 }
 
