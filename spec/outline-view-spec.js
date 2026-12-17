@@ -155,7 +155,7 @@ describe("outline-view", () => {
     const owner = lumine.workspace.buildTextEditor();
     let position = new Point(1234, 1);
     const source = {
-      getLastCursor: () => ({ getBufferPosition: () => position }),
+      getDisplayCursorBufferPosition: () => position,
       getBuffer: () => owner.getBuffer(),
     };
     const symbols = Array.from({ length: 4096 }, (_, row) => ({
@@ -466,6 +466,17 @@ describe("outline-view", () => {
       expect(currentName()).toBe("alpha");
       editor.setCursorBufferPosition([10, 0]);
       expect(currentName()).toBeUndefined();
+    });
+
+    it("follows a live column head without changing keyboard selection", () => {
+      editor.setCursorBufferPosition([1, 1]);
+      const session = editor.beginColumnSelection([1, 1]);
+      session.update([5, 3]);
+      expect(currentName()).toBe("gamma");
+      expect(editor.getCursorCount()).toBe(1);
+      expect(selectedName()).toBeUndefined();
+      session.cancel();
+      expect(currentName()).toBe("alpha");
     });
 
     it("follows only the last cursor, including cursor additions and removals", () => {
