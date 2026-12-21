@@ -272,6 +272,27 @@ describe("outline-view", () => {
       await openEditorAndView();
     });
 
+    it("navigates, collapses and searches a large outline by symbol identity", async () => {
+      const root = registry.symbols[1];
+      const child = root.children[0];
+      root.children = Array.from({ length: 5000 }, (_, i) => ({ ...child, name: "method" + i }));
+      view.refs.scroller.style.cssText = "height:180px;flex:none;overflow:auto";
+      await view.setSymbols([root], editor);
+      expect(names().length).toBeLessThan(80);
+      view.moveToIndex(-1);
+      expect(selectedName()).toBe("method4999");
+      view.collapseSelectedEntry();
+      expect(names()).toEqual(["Beta"]);
+      expect(selectedName()).toBe("Beta");
+      view.expandSelectedEntry();
+      view.moveToIndex(-1);
+      expect(selectedName()).toBe("method4999");
+      view.searchQuery = "method4999";
+      view.updateSearchResults();
+      await require("@lumine-code/etch").getScheduler().getNextUpdatePromise();
+      expect(names()).toContain("method4999");
+    });
+
     it("renders the outline as a nested tree in the dock item", () => {
       expect(view.element.querySelectorAll("li.outline-view-entry").length).toBe(3);
       expect(names()).toEqual(["alpha", "Beta", "gamma"]);
