@@ -32,10 +32,9 @@ describe("Outline service and pane lifetime audit", () => {
     return lease;
   }
   function deferred() {
-    let resolve;
-    const promise = new Promise((done) => (resolve = done));
-    gates.push(resolve);
-    return { promise, resolve };
+    const gate = Promise.withResolvers();
+    gates.push(gate.resolve);
+    return gate;
   }
   beforeEach(async () => {
     globalThis.attachToDOM(lumine.workspace.getElement());
