@@ -652,13 +652,7 @@ describe("outline-view", () => {
         const scroller = view.refs.scroller;
         const position = [scroller.scrollTop, scroller.scrollLeft];
         const activate = t.mock.method(view, "activateSymbol");
-        const open = t.mock.method(
-          lumine.workspace,
-          "open",
-          ((value) => () => {
-            return Promise.resolve(value);
-          })(editor),
-        );
+        const open = t.mock.method(lumine.workspace, "open", globalThis.mockResult.resolve(editor));
         const move = t.mock.method(editor, "setCursorBufferPosition", () => {});
         const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {
           view.setSelectedSymbol(registry.symbols[0], { scroll: false });
@@ -1109,9 +1103,7 @@ describe("outline-view", () => {
         const clearSearch = t.mock.method(
           view,
           "clearSearch",
-          ((value) => () => {
-            return value;
-          })(clearing.promise),
+          globalThis.mockResult.value(clearing.promise),
         );
         const position = editor.getCursorBufferPosition();
         const navigation = lumine.commands.dispatch(

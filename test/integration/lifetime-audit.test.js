@@ -144,13 +144,7 @@ describe("Outline service and pane lifetime audit", () => {
     provide(payload);
     view = main.getOutlineView();
     const clearing = deferred();
-    t.mock.method(
-      view,
-      "clearSearch",
-      ((value) => () => {
-        return value;
-      })(clearing.promise),
-    );
+    t.mock.method(view, "clearSearch", globalThis.mockResult.value(clearing.promise));
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0], { clearSearch: true });
     work.push(action);
     const replacement = await lumine.workspace.open();
@@ -206,9 +200,7 @@ describe("Outline service and pane lifetime audit", () => {
     const open = t.mock.method(
       lumine.workspace,
       "open",
-      ((value) => () => {
-        return value;
-      })(opening.promise),
+      globalThis.mockResult.value(opening.promise),
     );
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);
@@ -228,9 +220,7 @@ describe("Outline service and pane lifetime audit", () => {
     const open = t.mock.method(
       lumine.workspace,
       "open",
-      ((value) => () => {
-        return value;
-      })(opening.promise),
+      globalThis.mockResult.value(opening.promise),
     );
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);

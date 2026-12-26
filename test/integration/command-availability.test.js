@@ -32,9 +32,7 @@ describe("outline reveal availability", () => {
     t.mock.method(
       main,
       "getOutlineView",
-      ((value) => () => {
-        return value;
-      })({ revealInOutlineView: reveal }),
+      globalThis.mockResult.value({ revealInOutlineView: reveal }),
     );
     try {
       await lumine.commands.dispatch(second.getElement(), "outline-view:reveal-in-outline-view");

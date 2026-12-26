@@ -35,13 +35,7 @@ describe("Outline cached reply across None", () => {
       children: [],
     });
     const stale = [symbol("Old")];
-    const query = t.mock.method(
-      registry,
-      "getFileSymbolTree",
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(stale),
-    );
+    const query = t.mock.method(registry, "getFileSymbolTree", () => Promise.resolve(stale));
     const grammar = editor.getGrammar();
     const pending = view.populateForEditor(editor);
     editor.setGrammar(lumine.grammars.nullGrammar);
@@ -49,11 +43,7 @@ describe("Outline cached reply across None", () => {
     await pending;
     assert.equal(view.symbols, null);
     const fresh = [symbol("Fresh")];
-    query.mock.mockImplementation(
-      ((value) => () => {
-        return Promise.resolve(value);
-      })(fresh),
-    );
+    query.mock.mockImplementation(() => Promise.resolve(fresh));
     await view.populateForEditor(editor);
     assert.equal(view.symbols, fresh);
   });
