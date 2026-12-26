@@ -324,9 +324,7 @@ describe("outline-view", () => {
       assert.equal(entryNamed("alpha").querySelector(".outline-symbol-icon"), icon);
       assert.ok(icon.classList.contains("icon-gear"));
       assert.deepEqual(
-        apply.mock.calls
-          .map((call) => call.arguments)
-          .filter(([, target]) => target.context === "outline-view"),
+        globalThis.callArgs(apply).filter(([, target]) => target.context === "outline-view"),
         [],
       );
     });
@@ -344,9 +342,7 @@ describe("outline-view", () => {
       assert.ok(alpha.classList.contains("icon-flame"));
       assert.ok(!alpha.classList.contains("icon-gear"));
       assert.deepEqual(
-        apply.mock.calls
-          .map((call) => call.arguments)
-          .filter(([, target]) => target.context === "outline-view"),
+        globalThis.callArgs(apply).filter(([, target]) => target.context === "outline-view"),
         [[alpha, { name: "flame", context: "outline-view" }, { setData: false }]],
       );
 
@@ -668,20 +664,13 @@ describe("outline-view", () => {
           view.setSelectedSymbol(registry.symbols[0], { scroll: false });
         });
         target.querySelector(".name").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        assert.deepEqual(
-          activate.mock.calls.map((call) => call.arguments),
-          [[symbol, { addCursor: false, clearSearch: false }]],
-        );
+        assert.deepEqual(globalThis.callArgs(activate), [
+          [symbol, { addCursor: false, clearSearch: false }],
+        ]);
         await activate.mock.calls.at(-1).result;
-        assert.deepEqual(
-          reveal.mock.calls.map((call) => call.arguments),
-          [[scroller]],
-        );
+        assert.deepEqual(globalThis.callArgs(reveal), [[scroller]]);
         assert.equal(open.mock.calls.at(-1).arguments[0], editor);
-        assert.deepEqual(
-          move.mock.calls.map((call) => call.arguments),
-          [[symbol.position, { autoscroll: false }]],
-        );
+        assert.deepEqual(globalThis.callArgs(move), [[symbol.position, { autoscroll: false }]]);
         assert.deepEqual([scroller.scrollTop, scroller.scrollLeft], position);
       });
 
@@ -697,10 +686,7 @@ describe("outline-view", () => {
           reveal.mock.resetCalls();
           target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
           assert.equal(target.classList.contains("collapsed"), collapsed);
-          assert.deepEqual(
-            reveal.mock.calls.map((call) => call.arguments),
-            [[scroller]],
-          );
+          assert.deepEqual(globalThis.callArgs(reveal), [[scroller]]);
         }
       });
 
@@ -711,10 +697,7 @@ describe("outline-view", () => {
         const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
         await view.revealInOutlineView(editor);
         assert.equal(target.classList.contains("collapsed"), false);
-        assert.deepEqual(
-          reveal.mock.calls.map((call) => call.arguments),
-          [[view.refs.scroller]],
-        );
+        assert.deepEqual(globalThis.callArgs(reveal), [[view.refs.scroller]]);
       });
 
       it("ignores foreign rows and native controls without reporting navigation", (t) => {
@@ -744,10 +727,7 @@ describe("outline-view", () => {
 
           await lumine.commands.dispatch(scroller, command);
 
-          assert.deepEqual(
-            reveal.mock.calls.map((call) => call.arguments),
-            [[scroller]],
-          );
+          assert.deepEqual(globalThis.callArgs(reveal), [[scroller]]);
           assert.deepEqual([scroller.scrollTop, scroller.scrollLeft], position);
         });
       }

@@ -20,6 +20,6 @@ describe("Outline horizontal overlay reveal", () => {
     scroller.scrollTop = 0;
     view.scrollbarGeometry = { scrollEndInset: 0 };
     view.scrollEntryIntoViewIfNeeded(entry);
-    assert.ok(scroller.scrollTop === 0);
+    assert.equal(scroller.scrollTop, 0);
   });
 });

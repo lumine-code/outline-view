@@ -38,10 +38,7 @@ describe("outline reveal availability", () => {
     );
     try {
       await lumine.commands.dispatch(second.getElement(), "outline-view:reveal-in-outline-view");
-      assert.deepEqual(
-        reveal.mock.calls.map((call) => call.arguments),
-        [[second]],
-      );
+      assert.deepEqual(globalThis.callArgs(reveal), [[second]]);
       assert.equal(first.isDestroyed(), false);
       second.destroy();
       assert.equal(
