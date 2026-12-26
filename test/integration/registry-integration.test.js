@@ -351,8 +351,12 @@ describe("outline-view real symbol registry integration", () => {
             () => names().includes("Updated") && breadcrumbs.names().includes("Updated"),
             { description: "fresh symbols to replace both retained consumer views" },
           );
+          // A native save notification may have queued file reconciliation.
+          t.mock.timers.runAll();
+          await flushMicrotasks();
           assert.deepEqual(emptyStates, []);
         } finally {
+          t.mock.timers.reset();
           observer.disconnect();
           if (savedPath && fs.existsSync(savedPath)) fs.unlinkSync(savedPath);
         }

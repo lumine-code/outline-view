@@ -1328,14 +1328,19 @@ describe("outline-view", () => {
     });
   });
   describe("asynchronous symbol generations", () => {
-    let registry, tick;
-    beforeEach(async (t) => {
+    let registry;
+    beforeEach(async () => {
       registry = makeSymbolRegistry();
       providerDisposable = mainModule.consumeSymbolRegistry(registry);
       await openEditorAndView();
-      t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
-      tick = (ms) => t.mock.timers.tick(ms);
     });
+
+    function startRefreshClock(t) {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      return (ms) => t.mock.timers.tick(ms);
+    }
+
+    afterEach((t) => t.mock.timers.reset());
 
     it("clears current unavailable results and selection while preserving empty results", async () => {
       editor.setCursorBufferPosition([4, 3]);
@@ -1379,13 +1384,14 @@ describe("outline-view", () => {
       assert.equal(view.symbols, registry.symbols);
     });
 
-    it("replaces a fast refresh without clearing the tree or cursor and keyboard highlights", async () => {
+    it("replaces a fast refresh without clearing the tree or cursor and keyboard highlights", async (t) => {
       editor.setCursorBufferPosition([4, 3]);
       view.focus();
       view.setSelectedSymbol(registry.symbols[1]);
       const previousList = view.refs.list;
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
       tick(199);
       await view.update();
@@ -1409,11 +1415,12 @@ describe("outline-view", () => {
       assert.deepEqual(names(), ["updated", "Beta", "gamma"]);
     });
 
-    it("clears symbols after the refresh grace period and restores keyboard selection on completion", async () => {
+    it("clears symbols after the refresh grace period and restores keyboard selection on completion", async (t) => {
       view.focus();
       view.setSelectedSymbol(registry.symbols[1]);
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
       assert.equal(view.symbols, registry.symbols);
       assert.equal(selectedName(), "Beta");
@@ -1432,9 +1439,10 @@ describe("outline-view", () => {
       assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
     });
 
-    it("restarts the grace period without accepting earlier timers or responses", async () => {
+    it("restarts the grace period without accepting earlier timers or responses", async (t) => {
       const pending = [];
       registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
       tick(150);
       registry.invalidate({ editor });
@@ -1452,7 +1460,8 @@ describe("outline-view", () => {
       assert.equal(view.element.querySelector("background-tips"), null);
     });
 
-    it("keeps refresh timers and responses from clearing a newly active editor", async () => {
+    it("keeps refresh timers and responses from clearing a newly active editor", async (t) => {
+      const nextEditor = await lumine.workspace.open(undefined, { activateItem: false });
       let complete;
       const nextSymbols = makeSymbolRegistry().symbols;
       nextSymbols[0].name = "next";
@@ -1460,8 +1469,9 @@ describe("outline-view", () => {
         target === editor
           ? new Promise((resolve) => (complete = resolve))
           : Promise.resolve(nextSymbols);
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
-      const nextEditor = await lumine.workspace.open();
+      lumine.workspace.paneForItem(nextEditor).activateItem(nextEditor);
       await waitForFrames(() => names()[0] === "next", {
         description: "the newly active editor's outline to render",
       });
@@ -1473,9 +1483,10 @@ describe("outline-view", () => {
       assert.deepEqual(names(), ["next", "Beta", "gamma"]);
     });
 
-    it("cancels a pending refresh when the symbol registry is replaced", async () => {
+    it("cancels a pending refresh when the symbol registry is replaced", async (t) => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
       const replacement = makeSymbolRegistry();
       replacement.symbols[0].name = "replacement";
@@ -1493,6 +1504,7 @@ describe("outline-view", () => {
     it("cancels a pending refresh when its view is destroyed", async (t) => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
+      const tick = startRefreshClock(t);
       registry.invalidate({ editor });
       await lumine.workspace.paneForItem(view).destroyItem(view);
       const setSymbols = t.mock.method(view, "setSymbols");
@@ -1514,9 +1526,10 @@ describe("outline-view", () => {
       assert.equal(selectedName(), undefined);
     });
 
-    it("discards ranges returned after the buffer changed during a request", async () => {
+    it("discards ranges returned after the buffer changed during a request", async (t) => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
+      const tick = startRefreshClock(t);
       const pending = view.populateForEditor(editor);
       editor.insertText("\n");
       complete(registry.symbols);
