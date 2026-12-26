@@ -1,32 +1,34 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { TextBuffer } = require("lumine");
 
 describe("Outline search query budget", () => {
   let view;
   beforeEach(async () => {
-    jasmine.useRealClock();
     await lumine.packages.activatePackage("outline-view");
-    const View = require("../lib/outline-view");
+    const View = require("../../lib/outline-view");
     view = new View();
   });
   afterEach(() => view.destroy());
-  it("shows an unavailable state without reading a giant query and resumes after shrinking", async () => {
+  it("shows an unavailable state without reading a giant query and resumes after shrinking", async (t) => {
     let source = TextBuffer.createTextSnapshot("x".repeat(32768));
     while (source.canMaterialize()) source = source.replace(source.length, source.length, source);
     const editor = view.refs.searchEditor;
     const original = editor.getText;
-    const read = spyOn(editor, "getText").and.callFake(() => {
+    const originalGetText = editor.getText;
+    const read = t.mock.method(editor, "getText", () => {
       if (editor.getBuffer().getLength() > 4096) throw new Error("must not read giant query");
       return original.call(editor);
     });
     editor.getBuffer().setText(source);
     await view.update();
 
-    expect(view.element.textContent).toContain("Shorten the query to resume");
-    expect(editor.getBuffer().getTextSnapshot().equals(source)).toBeTrue();
-    read.and.callThrough();
+    assert.ok(view.element.textContent.includes("Shorten the query to resume"));
+    assert.equal(editor.getBuffer().getTextSnapshot().equals(source), true);
+    read.mock.mockImplementation(originalGetText);
     editor.setText("small");
     await view.updateSearchResults();
-    expect(view.searchQuery).toBe("small");
-    expect(view.element.textContent).not.toContain("Shorten the query to resume");
+    assert.equal(view.searchQuery, "small");
+    assert.ok(!view.element.textContent.includes("Shorten the query to resume"));
   });
 });

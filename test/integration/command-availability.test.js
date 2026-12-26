@@ -1,3 +1,5 @@
+const { describe, beforeEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 describe("outline reveal availability", () => {
   // Analysis fixtures use a real grammar; None deliberately disables this package.
   beforeEach(async () => {
@@ -11,34 +13,45 @@ describe("outline reveal availability", () => {
         lumine.workspace.getElement(),
         "outline-view:reveal-in-outline-view",
       );
-    expect(available()).toBe(false);
+    assert.equal(available(), false);
     const editor = await lumine.workspace.open();
-    expect(available()).toBe(true);
-    expect(main.outlineView).toBe(null);
+    assert.equal(available(), true);
+    assert.equal(main.outlineView, null);
     editor.destroy();
-    expect(available()).toBe(false);
+    assert.equal(available(), false);
     await lumine.packages.deactivatePackage("outline-view");
   });
-  it("reveals the invoking window's document and rejects an empty auxiliary window", async () => {
-    jasmine.attachToDOM(lumine.workspace.getElement());
+  it("reveals the invoking window's document and rejects an empty auxiliary window", async (t) => {
+    globalThis.attachToDOM(lumine.workspace.getElement());
     const main = (await lumine.packages.activatePackage("outline-view")).mainModule;
     const first = await lumine.workspace.open();
     const extra = await lumine.workspace.openEditorWindow({ show: false });
     const second = lumine.workspace.buildTextEditor();
     extra.getEditorContainer().getActivePane().activateItem(second, { activatePane: true });
-    const reveal = jasmine.createSpy("reveal captured editor");
-    spyOn(main, "getOutlineView").and.returnValue({ revealInOutlineView: reveal });
+    const reveal = t.mock.fn();
+    t.mock.method(
+      main,
+      "getOutlineView",
+      ((value) => () => {
+        return value;
+      })({ revealInOutlineView: reveal }),
+    );
     try {
       await lumine.commands.dispatch(second.getElement(), "outline-view:reveal-in-outline-view");
-      expect(reveal).toHaveBeenCalledOnceWith(second);
-      expect(first.isDestroyed()).toBe(false);
+      assert.deepEqual(
+        reveal.mock.calls.map((call) => call.arguments),
+        [[second]],
+      );
+      assert.equal(first.isDestroyed(), false);
       second.destroy();
-      expect(
+      assert.equal(
         lumine.commands.canDispatch(extra.getElement(), "outline-view:reveal-in-outline-view"),
-      ).toBe(false);
-      expect(
+        false,
+      );
+      assert.equal(
         main.commandEditor({ context: { editor: null, embeddedEditor: null, window: extra } }),
-      ).toBe(null);
+        null,
+      );
     } finally {
       first.destroy();
       await lumine.workspace.discardEditorWindows();

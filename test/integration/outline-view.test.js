@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { Emitter, Icon, Point, Range } = require("lumine");
 const fs = require("fs");
 const path = require("path");
@@ -53,7 +55,6 @@ describe("outline-view", () => {
   });
 
   let mainModule, editor, view, providerDisposable, iconRegistration;
-  let useMockClock = false;
 
   function names() {
     return Array.from(view.element.querySelectorAll(".name-inner")).map((el) => el.textContent);
@@ -105,8 +106,7 @@ describe("outline-view", () => {
   }
 
   beforeEach(async () => {
-    if (!useMockClock) jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.views.getView(lumine.workspace));
+    globalThis.attachToDOM(lumine.views.getView(lumine.workspace));
     const pack = await lumine.packages.activatePackage("outline-view");
     mainModule = pack.mainModule;
   });
@@ -122,35 +122,35 @@ describe("outline-view", () => {
   it("puts the configured default side first", () => {
     view = mainModule.getOutlineView();
     lumine.config.set("outline-view.showOnRightSide", false);
-    expect(view.getDefaultLocation()).toBe("left");
-    expect(view.getAllowedLocations()).toEqual(["left", "right"]);
+    assert.equal(view.getDefaultLocation(), "left");
+    assert.deepEqual(view.getAllowedLocations(), ["left", "right"]);
 
     lumine.config.set("outline-view.showOnRightSide", true);
-    expect(view.getDefaultLocation()).toBe("right");
-    expect(view.getAllowedLocations()).toEqual(["right", "left"]);
+    assert.equal(view.getDefaultLocation(), "right");
+    assert.deepEqual(view.getAllowedLocations(), ["right", "left"]);
   });
 
-  it("retains original Unicode offsets and text while reusing prepared search candidates", () => {
+  it("retains original Unicode offsets and text while reusing prepared search candidates", (t) => {
     view = mainModule.getOutlineView();
     const symbol = { name: "Straße🙂", children: [] };
     view.symbols = [symbol];
-    const prepare = spyOn(lumine.tools.fuzzyMatcher, "setCandidates").and.callThrough();
+    const prepare = t.mock.method(lumine.tools.fuzzyMatcher, "setCandidates");
     const first = view.filterSymbols("strasse🙂");
     const matcher = view.searchMatcherCache.matcher;
-    expect(first.length).toBe(1);
-    expect(first[0].matches).toEqual([0, 1, 2, 3, 4, 4, 5, 6, 7]);
+    assert.equal(first.length, 1);
+    assert.deepEqual(first[0].matches, [0, 1, 2, 3, 4, 4, 5, 6, 7]);
     const pieces = view.highlightMatches(symbol.name, first[0].matches);
-    expect(pieces.length).toBe(1);
-    expect(pieces[0].children.map((child) => child.text).join("")).toBe(symbol.name);
+    assert.equal(pieces.length, 1);
+    assert.equal(pieces[0].children.map((child) => child.text).join(""), symbol.name);
     view.filterSymbols("str");
-    expect(prepare.calls.count()).toBe(1);
+    assert.equal(prepare.mock.callCount(), 1);
     symbol.name = "renamed";
-    expect(view.filterSymbols("str")).toEqual([]);
-    expect(prepare.calls.count()).toBe(1);
-    expect(view.searchMatcherCache.matcher).toBe(matcher);
+    assert.deepEqual(view.filterSymbols("str"), []);
+    assert.equal(prepare.mock.callCount(), 1);
+    assert.equal(view.searchMatcherCache.matcher, matcher);
   });
 
-  it("reuses outline membership and skips unrelated rows until tracked coordinates change", () => {
+  it("reuses outline membership and skips unrelated rows until tracked coordinates change", (t) => {
     const outline = mainModule.getOutlineView();
     const owner = lumine.workspace.buildTextEditor();
     let position = new Point(1234, 1);
@@ -165,47 +165,49 @@ describe("outline-view", () => {
     }));
     try {
       outline.symbols = symbols;
-      const membership = spyOn(outline, "shouldIgnoreSymbol").and.callThrough();
-      const contains = spyOn(Range.prototype, "containsPoint").and.callThrough();
+      const membership = t.mock.method(outline, "shouldIgnoreSymbol");
+      const contains = t.mock.method(Range.prototype, "containsPoint");
       for (let index = 0; index < 10; index++) {
-        expect(outline.getActiveSymbolForEditor(source)).toBe(symbols[1234]);
+        assert.equal(outline.getActiveSymbolForEditor(source), symbols[1234]);
       }
-      expect(membership.calls.count()).toBe(symbols.length);
-      expect(contains.calls.count()).toBeLessThan(symbols.length);
+      assert.equal(membership.mock.callCount(), symbols.length);
+      assert.ok(contains.mock.callCount() < symbols.length);
       for (const symbol of symbols) {
         symbol.range.start.row += 512;
         symbol.range.end.row += 512;
       }
       source.getBuffer().append("\n".repeat(512));
       position = new Point(1746, 1);
-      expect(outline.getActiveSymbolForEditor(source)).toBe(symbols[1234]);
+      assert.equal(outline.getActiveSymbolForEditor(source), symbols[1234]);
     } finally {
       owner.destroy();
     }
   });
 
   describe("workspace serialization", () => {
-    it("restores one view and wires a symbol registry delivered later", async () => {
+    it("restores one view and wires a symbol registry delivered later", async (t) => {
       await lumine.packages.deactivatePackage("outline-view");
       const pack = lumine.packages.getLoadedPackage("outline-view");
       mainModule = pack.mainModule;
-      const activate = spyOn(mainModule, "activate").and.callThrough();
-      const initialActivation = spyOn(
+      const activate = t.mock.method(mainModule, "activate");
+      const originalHasActivatedInitialPackages = lumine.packages.hasActivatedInitialPackages;
+      const initialActivation = t.mock.method(
         lumine.packages,
         "hasActivatedInitialPackages",
-      ).and.returnValue(false);
+        () => false,
+      );
       const state = { deserializer: "outline-view/OutlineView" };
       view = lumine.deserializers.deserialize(state);
 
-      expect(view.serialize()).toEqual(state);
-      expect(mainModule.getOutlineView()).toBe(view);
-      expect(lumine.deserializers.deserialize(view.serialize())).toBe(view);
-      expect(activate).not.toHaveBeenCalled();
+      assert.deepEqual(view.serialize(), state);
+      assert.equal(mainModule.getOutlineView(), view);
+      assert.equal(lumine.deserializers.deserialize(view.serialize()), view);
+      assert.equal(activate.mock.callCount(), 0);
 
-      initialActivation.and.callThrough();
+      initialActivation.mock.mockImplementation(originalHasActivatedInitialPackages);
       await lumine.packages.activatePackage("outline-view");
-      expect(activate.calls.count()).toBe(1);
-      expect(mainModule.getOutlineView()).toBe(view);
+      assert.equal(activate.mock.callCount(), 1);
+      assert.equal(mainModule.getOutlineView(), view);
 
       const registry = makeSymbolRegistry();
       providerDisposable = mainModule.consumeSymbolRegistry(registry);
@@ -216,13 +218,13 @@ describe("outline-view", () => {
       await waitForFrames(() => view.element.querySelector("li.outline-view-entry"), {
         description: "the restored outline to receive symbols",
       });
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
 
       await lumine.workspace.paneForItem(view).destroyItem(view);
-      expect(mainModule.outlineView).toBeNull();
+      assert.equal(mainModule.outlineView, null);
       const reopened = lumine.deserializers.deserialize(state);
-      expect(reopened).not.toBe(view);
-      expect(mainModule.getOutlineView()).toBe(reopened);
+      assert.notEqual(reopened, view);
+      assert.equal(mainModule.getOutlineView(), reopened);
     });
   });
 
@@ -240,15 +242,17 @@ describe("outline-view", () => {
     it("reports unavailable symbols using the navigation-panel message style", async () => {
       const message = await openEmptyView();
 
-      expect(message.querySelector("ul").classList.contains("centered")).toBe(true);
-      expect(message.textContent).toBe("Symbol information is unavailable.");
-      expect(message.parentElement.classList.contains("panel-empty-state")).toBeTrue();
-      expect(message.parentElement.classList.contains("outline-scroller")).toBeTrue();
-      expect(
+      assert.equal(message.querySelector("ul").classList.contains("centered"), true);
+      assert.equal(message.textContent, "Symbol information is unavailable.");
+      assert.equal(message.parentElement.classList.contains("panel-empty-state"), true);
+      assert.equal(message.parentElement.classList.contains("outline-scroller"), true);
+      assert.equal(
         message.parentElement.contains(view.element.querySelector(".outline-search")),
-      ).toBeFalse();
-      expect(message.parentElement.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-        view.element.querySelector(".outline-search").getBoundingClientRect().bottom,
+        false,
+      );
+      assert.ok(
+        message.parentElement.getBoundingClientRect().top >=
+          view.element.querySelector(".outline-search").getBoundingClientRect().bottom,
       );
     });
 
@@ -259,7 +263,7 @@ describe("outline-view", () => {
 
       const message = await openEmptyView();
 
-      expect(message.textContent).toBe("No symbols");
+      assert.equal(message.textContent, "No symbols");
     });
   });
 
@@ -278,83 +282,89 @@ describe("outline-view", () => {
       root.children = Array.from({ length: 5000 }, (_, i) => ({ ...child, name: "method" + i }));
       view.refs.scroller.style.cssText = "height:180px;flex:none;overflow:auto";
       await view.setSymbols([root], editor);
-      expect(names().length).toBeLessThan(80);
+      assert.ok(names().length < 80);
       view.moveToIndex(-1);
-      expect(selectedName()).toBe("method4999");
+      assert.equal(selectedName(), "method4999");
       view.collapseSelectedEntry();
-      expect(names()).toEqual(["Beta"]);
-      expect(selectedName()).toBe("Beta");
+      assert.deepEqual(names(), ["Beta"]);
+      assert.equal(selectedName(), "Beta");
       view.expandSelectedEntry();
       view.moveToIndex(-1);
-      expect(selectedName()).toBe("method4999");
+      assert.equal(selectedName(), "method4999");
       view.searchQuery = "method4999";
       view.updateSearchResults();
       await require("@lumine-code/etch").getScheduler().getNextUpdatePromise();
-      expect(names()).toContain("method4999");
+      assert.ok(names().includes("method4999"));
     });
 
     it("renders the outline as a nested tree in the dock item", () => {
-      expect(view.element.querySelectorAll("li.outline-view-entry").length).toBe(3);
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
+      assert.equal(view.element.querySelectorAll("li.outline-view-entry").length, 3);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
 
       // `Beta` has children, so it renders as a nested item with a sub-list.
       const nested = view.element.querySelector("li.list-nested-item");
-      expect(nested.querySelector(".name-inner").textContent).toBe("Beta");
-      expect(nested.querySelectorAll("ul.outline-list li.outline-view-entry").length).toBe(1);
+      assert.equal(nested.querySelector(".name-inner").textContent, "Beta");
+      assert.equal(nested.querySelectorAll("ul.outline-list li.outline-view-entry").length, 1);
 
       // Icons are derived from symbol tags through the shared icon registry.
       const alphaName = view.element.querySelector(".name-inner");
       const alphaIcon = alphaName.parentNode.querySelector(".outline-symbol-icon");
-      expect(alphaIcon.classList).toContain("icon");
-      expect(alphaIcon.classList).toContain("icon-gear");
+      assert.ok(alphaIcon.classList.contains("icon"));
+      assert.ok(alphaIcon.classList.contains("icon-gear"));
     });
 
-    it("keeps icon applications across updates to the same elements and targets", async () => {
+    it("keeps icon applications across updates to the same elements and targets", async (t) => {
       await view.update();
       const icon = entryNamed("alpha").querySelector(".outline-symbol-icon");
-      const apply = spyOn(lumine.icons, "applyTo").and.callThrough();
+      const apply = t.mock.method(lumine.icons, "applyTo");
 
       await view.update();
       await view.update();
 
-      expect(entryNamed("alpha").querySelector(".outline-symbol-icon")).toBe(icon);
-      expect(icon.classList).toContain("icon-gear");
-      expect(
-        apply.calls.allArgs().filter(([, target]) => target.context === "outline-view"),
-      ).toEqual([]);
+      assert.equal(entryNamed("alpha").querySelector(".outline-symbol-icon"), icon);
+      assert.ok(icon.classList.contains("icon-gear"));
+      assert.deepEqual(
+        apply.mock.calls
+          .map((call) => call.arguments)
+          .filter(([, target]) => target.context === "outline-view"),
+        [],
+      );
     });
 
-    it("replaces a reused icon's changed target and disposes removed and retired icons", async () => {
+    it("replaces a reused icon's changed target and disposes removed and retired icons", async (t) => {
       await view.update();
       const alpha = entryNamed("alpha").querySelector(".outline-symbol-icon");
       const beta = entryNamed("Beta").querySelector(".outline-symbol-icon");
-      const apply = spyOn(lumine.icons, "applyTo").and.callThrough();
+      const apply = t.mock.method(lumine.icons, "applyTo");
 
       registry.symbols[0].icon = "flame";
       await view.update();
 
-      expect(entryNamed("alpha").querySelector(".outline-symbol-icon")).toBe(alpha);
-      expect(alpha.classList).toContain("icon-flame");
-      expect(alpha.classList).not.toContain("icon-gear");
-      expect(
-        apply.calls.allArgs().filter(([, target]) => target.context === "outline-view"),
-      ).toEqual([[alpha, { name: "flame", context: "outline-view" }, { setData: false }]]);
+      assert.equal(entryNamed("alpha").querySelector(".outline-symbol-icon"), alpha);
+      assert.ok(alpha.classList.contains("icon-flame"));
+      assert.ok(!alpha.classList.contains("icon-gear"));
+      assert.deepEqual(
+        apply.mock.calls
+          .map((call) => call.arguments)
+          .filter(([, target]) => target.context === "outline-view"),
+        [[alpha, { name: "flame", context: "outline-view" }, { setData: false }]],
+      );
 
       registry.symbols.pop();
       await view.update();
-      expect(entryNamed("Beta")).toBeUndefined();
-      expect(beta.classList).not.toContain("icon-puzzle");
+      assert.equal(entryNamed("Beta"), undefined);
+      assert.ok(!beta.classList.contains("icon-puzzle"));
 
       await view.destroy();
-      expect(alpha.classList).not.toContain("icon-flame");
+      assert.ok(!alpha.classList.contains("icon-flame"));
     });
 
     it("uses and live-updates the shared kind icon registry", async () => {
       const beta = Array.from(view.element.querySelectorAll(".name-inner")).find(
         (element) => element.textContent === "Beta",
       );
-      expect(beta.parentNode.querySelector(".outline-symbol-icon").classList).toContain(
-        "icon-puzzle",
+      assert.ok(
+        beta.parentNode.querySelector(".outline-symbol-icon").classList.contains("icon-puzzle"),
       );
 
       iconRegistration = lumine.icons.addProvider(
@@ -416,15 +426,15 @@ describe("outline-view", () => {
 
     it("moves and focuses the editor when a symbol entry is clicked", async () => {
       view.focus();
-      expect(document.activeElement).toBe(view.refs.scroller);
+      assert.equal(document.activeElement, view.refs.scroller);
 
       entryNamed("gamma")
         .querySelector(".name-inner")
         .dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await waitForEditorFocus([4, 2]);
 
-      expect(editor.getCursorBufferPosition().isEqual([4, 2])).toBe(true);
-      expect(lumine.workspace.getActivePaneContainer()).toBe(lumine.workspace.getCenter());
+      assert.equal(editor.getCursorBufferPosition().isEqual([4, 2]), true);
+      assert.equal(lumine.workspace.getActivePaneContainer(), lumine.workspace.getCenter());
     });
 
     it("tracks the current symbol and confirms it without creating keyboard selection", async () => {
@@ -432,13 +442,13 @@ describe("outline-view", () => {
       await waitForFrames(() => currentName() === "gamma", {
         description: "the symbol containing the cursor to become current",
       });
-      expect(selectedName()).toBeUndefined();
+      assert.equal(selectedName(), undefined);
 
       lumine.commands.dispatch(view.element, "outline-view:activate-selected-entry");
       await waitForEditorFocus([4, 2]);
-      expect(editor.getCursorBufferPosition().isEqual([4, 2])).toBe(true);
-      expect(currentName()).toBe("gamma");
-      expect(selectedName()).toBeUndefined();
+      assert.equal(editor.getCursorBufferPosition().isEqual([4, 2]), true);
+      assert.equal(currentName(), "gamma");
+      assert.equal(selectedName(), undefined);
     });
 
     it("tracks whole symbol bodies, picks nested ranges, and clears outside them", () => {
@@ -451,8 +461,8 @@ describe("outline-view", () => {
         [[10, 0], undefined],
       ]) {
         editor.setCursorBufferPosition(position);
-        expect(currentName()).toBe(current);
-        expect(selectedName()).toBeUndefined();
+        assert.equal(currentName(), current);
+        assert.equal(selectedName(), undefined);
       }
     });
 
@@ -474,50 +484,50 @@ describe("outline-view", () => {
       });
 
       editor.setCursorBufferPosition([3, 0]);
-      expect(currentName()).toBe("delta");
+      assert.equal(currentName(), "delta");
       editor.setCursorBufferPosition([5, 1]);
-      expect(currentName()).toBe("gamma");
+      assert.equal(currentName(), "gamma");
       editor.setCursorBufferPosition([7, 1]);
-      expect(currentName()).toBe("Beta");
-      expect(selectedName()).toBeUndefined();
+      assert.equal(currentName(), "Beta");
+      assert.equal(selectedName(), undefined);
     });
 
     it("keeps the same-row fallback when no range contains the cursor", () => {
       editor.setCursorBufferPosition([2, 3]);
-      expect(currentName()).toBe("alpha");
+      assert.equal(currentName(), "alpha");
       editor.setCursorBufferPosition([10, 0]);
-      expect(currentName()).toBeUndefined();
+      assert.equal(currentName(), undefined);
     });
 
     it("follows a live column head without changing keyboard selection", () => {
       editor.setCursorBufferPosition([1, 1]);
       const session = editor.beginColumnSelection([1, 1]);
       session.update([5, 3]);
-      expect(currentName()).toBe("gamma");
-      expect(editor.getCursorCount()).toBe(1);
-      expect(selectedName()).toBeUndefined();
+      assert.equal(currentName(), "gamma");
+      assert.equal(editor.getCursorCount(), 1);
+      assert.equal(selectedName(), undefined);
       session.cancel();
-      expect(currentName()).toBe("alpha");
+      assert.equal(currentName(), "alpha");
     });
 
     it("follows only the last cursor, including cursor additions and removals", () => {
       editor.setCursorBufferPosition([1, 1]);
       const first = editor.getLastCursor();
-      expect(currentName()).toBe("alpha");
+      assert.equal(currentName(), "alpha");
       const last = editor.addCursorAtBufferPosition([5, 3]);
-      expect(currentName()).toBe("gamma");
+      assert.equal(currentName(), "gamma");
 
       first.setBufferPosition([1, 2]);
-      expect(currentName()).toBe("gamma");
+      assert.equal(currentName(), "gamma");
       last.setBufferPosition([8, 1]);
-      expect(currentName()).toBe("Beta");
+      assert.equal(currentName(), "Beta");
       last.setBufferPosition([11, 0]);
-      expect(currentName()).toBeUndefined();
+      assert.equal(currentName(), undefined);
       last.destroy();
 
-      expect(editor.getLastCursor()).toBe(first);
-      expect(currentName()).toBe("alpha");
-      expect(selectedName()).toBeUndefined();
+      assert.equal(editor.getLastCursor(), first);
+      assert.equal(currentName(), "alpha");
+      assert.equal(selectedName(), undefined);
     });
 
     describe("cursor hierarchy background", () => {
@@ -552,46 +562,47 @@ describe("outline-view", () => {
       });
 
       it("layers the current symbol and ancestors while keeping keyboard choice independent", () => {
-        expect(currentName()).toBe("delta");
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
+        assert.equal(currentName(), "delta");
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
         for (const name of ["Beta", "gamma", "delta"]) {
-          expect(getComputedStyle(entryNamed(name)).backgroundColor).toBe(
+          assert.equal(
+            getComputedStyle(entryNamed(name)).backgroundColor,
             "rgba(127, 127, 127, 0.1)",
           );
         }
         for (const name of ["alpha", "epsilon"]) {
-          expect(getComputedStyle(entryNamed(name)).backgroundColor).toBe("rgba(0, 0, 0, 0)");
+          assert.equal(getComputedStyle(entryNamed(name)).backgroundColor, "rgba(0, 0, 0, 0)");
         }
 
         view.setSelectedSymbol(registry.symbols[1].children[1]);
-        expect(selectedName()).toBe("epsilon");
-        expect(getComputedStyle(entryNamed("epsilon")).outlineStyle).toBe("dotted");
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
+        assert.equal(selectedName(), "epsilon");
+        assert.equal(getComputedStyle(entryNamed("epsilon")).outlineStyle, "dotted");
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
 
         const last = editor.addCursorAtBufferPosition([1, 1]);
-        expect(currentName()).toBe("alpha");
-        expect(stackedNames()).toEqual(["alpha"]);
-        expect(selectedName()).toBe("epsilon");
+        assert.equal(currentName(), "alpha");
+        assert.deepEqual(stackedNames(), ["alpha"]);
+        assert.equal(selectedName(), "epsilon");
         last.destroy();
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
         editor.setCursorBufferPosition([11, 0]);
-        expect(stackedNames()).toEqual([]);
+        assert.deepEqual(stackedNames(), []);
       });
 
       it("shades only the visible hierarchy when its branches collapse and expand", () => {
         view.setEntryCollapsed(entryNamed("gamma"), true);
-        expect(currentName()).toBe("gamma");
-        expect(stackedNames()).toEqual(["Beta", "gamma"]);
+        assert.equal(currentName(), "gamma");
+        assert.deepEqual(stackedNames(), ["Beta", "gamma"]);
         view.setEntryCollapsed(entryNamed("Beta"), true);
-        expect(currentName()).toBe("Beta");
-        expect(stackedNames()).toEqual(["Beta"]);
+        assert.equal(currentName(), "Beta");
+        assert.deepEqual(stackedNames(), ["Beta"]);
 
         view.setEntryCollapsed(entryNamed("Beta"), false);
-        expect(stackedNames()).toEqual(["Beta", "gamma"]);
+        assert.deepEqual(stackedNames(), ["Beta", "gamma"]);
         view.setEntryCollapsed(entryNamed("gamma"), false);
-        expect(currentName()).toBe("delta");
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
-        expect(editor.getCursorBufferPosition().isEqual([5, 5])).toBe(true);
+        assert.equal(currentName(), "delta");
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
+        assert.equal(editor.getCursorBufferPosition().isEqual([5, 5]), true);
       });
 
       it("rebuilds the hierarchy background after filtering and symbol replacement", async () => {
@@ -599,14 +610,14 @@ describe("outline-view", () => {
         await waitForFrames(() => names().length === 1 && currentName() === "delta", {
           description: "the current symbol to become a flat search result",
         });
-        expect(stackedNames()).toEqual(["delta"]);
+        assert.deepEqual(stackedNames(), ["delta"]);
         view.refs.searchEditor.setText("epsilon");
         await waitForFrames(() => names().length === 1 && names()[0] === "epsilon", {
           description: "search to hide the current symbol",
         });
-        expect(stackedNames()).toEqual([]);
+        assert.deepEqual(stackedNames(), []);
         await view.clearSearch();
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
 
         const previousSymbols = registry.symbols;
         registry.symbols = [
@@ -622,13 +633,13 @@ describe("outline-view", () => {
         await waitForFrames(() => currentName() === "ready", {
           description: "the replacement tree to track the current cursor",
         });
-        expect(stackedNames()).toEqual(["ready"]);
+        assert.deepEqual(stackedNames(), ["ready"]);
         registry.symbols = previousSymbols;
         registry.invalidate({ editor });
         await waitForFrames(() => currentName() === "delta", {
           description: "the restored tree to rebuild the current hierarchy",
         });
-        expect(stackedNames()).toEqual(["Beta", "gamma", "delta"]);
+        assert.deepEqual(stackedNames(), ["Beta", "gamma", "delta"]);
       });
     });
 
@@ -639,63 +650,84 @@ describe("outline-view", () => {
         view.focus();
       });
 
-      it("reports a clicked symbol once without re-reading selection after activity", async () => {
+      it("reports a clicked symbol once without re-reading selection after activity", async (t) => {
         const target = entryNamed("Beta");
         const symbol = view.symbolForElement(target);
         const scroller = view.refs.scroller;
         const position = [scroller.scrollTop, scroller.scrollLeft];
-        const activate = spyOn(view, "activateSymbol").and.callThrough();
-        const open = spyOn(lumine.workspace, "open").and.resolveTo(editor);
-        const move = spyOn(editor, "setCursorBufferPosition");
-        const reveal = spyOn(lumine.scrollbars, "reveal").and.callFake(() => {
+        const activate = t.mock.method(view, "activateSymbol");
+        const open = t.mock.method(
+          lumine.workspace,
+          "open",
+          ((value) => () => {
+            return Promise.resolve(value);
+          })(editor),
+        );
+        const move = t.mock.method(editor, "setCursorBufferPosition", () => {});
+        const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {
           view.setSelectedSymbol(registry.symbols[0], { scroll: false });
         });
         target.querySelector(".name").dispatchEvent(new MouseEvent("click", { bubbles: true }));
-        expect(activate).toHaveBeenCalledOnceWith(symbol, { addCursor: false, clearSearch: false });
-        await activate.calls.mostRecent().returnValue;
-        expect(reveal).toHaveBeenCalledOnceWith(scroller);
-        expect(open.calls.mostRecent().args[0]).toBe(editor);
-        expect(move).toHaveBeenCalledOnceWith(symbol.position, { autoscroll: false });
-        expect([scroller.scrollTop, scroller.scrollLeft]).toEqual(position);
+        assert.deepEqual(
+          activate.mock.calls.map((call) => call.arguments),
+          [[symbol, { addCursor: false, clearSearch: false }]],
+        );
+        await activate.mock.calls.at(-1).result;
+        assert.deepEqual(
+          reveal.mock.calls.map((call) => call.arguments),
+          [[scroller]],
+        );
+        assert.equal(open.mock.calls.at(-1).arguments[0], editor);
+        assert.deepEqual(
+          move.mock.calls.map((call) => call.arguments),
+          [[symbol.position, { autoscroll: false }]],
+        );
+        assert.deepEqual([scroller.scrollTop, scroller.scrollLeft], position);
       });
 
-      it("reports each clicked disclosure once while programmatic tree changes stay quiet", () => {
+      it("reports each clicked disclosure once while programmatic tree changes stay quiet", (t) => {
         const target = entryNamed("Beta");
         const scroller = view.refs.scroller;
-        const reveal = spyOn(lumine.scrollbars, "reveal");
+        const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
         view.setEntryCollapsed(target, true);
         view.setEntryCollapsed(target, false);
-        expect(reveal).not.toHaveBeenCalled();
-        spyOn(view, "isClickOnCaret").and.returnValue(true);
+        assert.equal(reveal.mock.callCount(), 0);
+        t.mock.method(view, "isClickOnCaret", () => true);
         for (const collapsed of [true, false]) {
-          reveal.calls.reset();
+          reveal.mock.resetCalls();
           target.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-          expect(target.classList.contains("collapsed")).toBe(collapsed);
-          expect(reveal).toHaveBeenCalledOnceWith(scroller);
+          assert.equal(target.classList.contains("collapsed"), collapsed);
+          assert.deepEqual(
+            reveal.mock.calls.map((call) => call.arguments),
+            [[scroller]],
+          );
         }
       });
 
-      it("reveals a selected cursor symbol once when expanding its collapsed ancestor", async () => {
+      it("reveals a selected cursor symbol once when expanding its collapsed ancestor", async (t) => {
         const target = entryNamed("Beta");
         editor.setCursorBufferPosition([4, 2]);
         view.setEntryCollapsed(target, true);
-        const reveal = spyOn(lumine.scrollbars, "reveal");
+        const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
         await view.revealInOutlineView(editor);
-        expect(target.classList.contains("collapsed")).toBeFalse();
-        expect(reveal).toHaveBeenCalledOnceWith(view.refs.scroller);
+        assert.equal(target.classList.contains("collapsed"), false);
+        assert.deepEqual(
+          reveal.mock.calls.map((call) => call.arguments),
+          [[view.refs.scroller]],
+        );
       });
 
-      it("ignores foreign rows and native controls without reporting navigation", () => {
-        const reveal = spyOn(lumine.scrollbars, "reveal");
-        const move = spyOn(view, "activateSymbol");
+      it("ignores foreign rows and native controls without reporting navigation", (t) => {
+        const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
+        const move = t.mock.method(view, "activateSymbol", () => {});
         const foreign = document.createElement("li");
         foreign.className = "outline-view-entry";
         view.element.appendChild(foreign);
         foreign.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         view.refs.searchEditor.element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
         entryNamed("Beta").dispatchEvent(new MouseEvent("click", { bubbles: true, button: 2 }));
-        expect(reveal).not.toHaveBeenCalled();
-        expect(move).not.toHaveBeenCalled();
+        assert.equal(reveal.mock.callCount(), 0);
+        assert.equal(move.mock.callCount(), 0);
         foreign.remove();
       });
 
@@ -704,75 +736,78 @@ describe("outline-view", () => {
         "outline-view:activate-selected-entry-clear-search",
         "outline-view:activate-selected-entry-add-cursor",
       ]) {
-        it(`reveals its own scrollbar exactly once for ${command} without list scrolling`, async () => {
+        it(`reveals its own scrollbar exactly once for ${command} without list scrolling`, async (t) => {
           view.setSelectedSymbol(registry.symbols[0]);
           const scroller = view.refs.scroller;
           const position = [scroller.scrollTop, scroller.scrollLeft];
-          const reveal = spyOn(lumine.scrollbars, "reveal");
+          const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
           await lumine.commands.dispatch(scroller, command);
 
-          expect(reveal).toHaveBeenCalledOnceWith(scroller);
-          expect([scroller.scrollTop, scroller.scrollLeft]).toEqual(position);
+          assert.deepEqual(
+            reveal.mock.calls.map((call) => call.arguments),
+            [[scroller]],
+          );
+          assert.deepEqual([scroller.scrollTop, scroller.scrollLeft], position);
         });
       }
 
-      it("does not reveal for confirmation without a symbol or for search editing", async () => {
+      it("does not reveal for confirmation without a symbol or for search editing", async (t) => {
         registry.symbols = [];
         registry.invalidate({ editor });
         await view.populateForEditor(editor);
-        expect(view.getActionEntry()).toBeNull();
-        const reveal = spyOn(lumine.scrollbars, "reveal");
+        assert.equal(view.getActionEntry(), null);
+        const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
 
         await lumine.commands.dispatch(view.refs.scroller, "outline-view:activate-selected-entry");
         await lumine.commands.dispatch(view.refs.scroller, "outline-view:focus-search");
         view.refs.searchEditor.setText("missing");
         await view.update();
 
-        expect(reveal).not.toHaveBeenCalled();
+        assert.equal(reveal.mock.callCount(), 0);
       });
 
       it("wraps through visible symbols while keeping focus in the list", () => {
         const initialPosition = editor.getCursorBufferPosition();
         view.focus();
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBe("alpha");
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), "alpha");
+        assert.equal(document.activeElement, view.refs.scroller);
 
         pressKey("ArrowUp");
-        expect(selectedName()).toBe("gamma");
+        assert.equal(selectedName(), "gamma");
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("alpha");
+        assert.equal(selectedName(), "alpha");
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("Beta");
+        assert.equal(selectedName(), "Beta");
         pressKey("ArrowLeft");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(true);
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("alpha");
+        assert.equal(selectedName(), "alpha");
         pressKey("ArrowUp");
-        expect(selectedName()).toBe("Beta");
+        assert.equal(selectedName(), "Beta");
 
-        expect(editor.getCursorBufferPosition()).toEqual(initialPosition);
-        expect(document.activeElement).toBe(view.refs.scroller);
-        expect(currentName()).toBe("alpha");
+        assert.deepEqual(editor.getCursorBufferPosition(), initialPosition);
+        assert.equal(document.activeElement, view.refs.scroller);
+        assert.equal(currentName(), "alpha");
       });
 
       it("collapses with Left, expands with Right, and collapses a leaf's parent", () => {
         pressKey("ArrowDown");
         pressKey("ArrowLeft");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(true);
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
         pressKey("ArrowLeft");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(true);
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
         pressKey("ArrowRight");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(false);
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), false);
         pressKey("ArrowRight");
-        expect(selectedName()).toBe("Beta");
+        assert.equal(selectedName(), "Beta");
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("gamma");
+        assert.equal(selectedName(), "gamma");
         pressKey("ArrowLeft");
-        expect(selectedName()).toBe("Beta");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(true);
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
+        assert.equal(document.activeElement, view.refs.scroller);
       });
 
       it("selects and collapses the parent of an already collapsed branch", async () => {
@@ -793,11 +828,11 @@ describe("outline-view", () => {
         view.focus();
 
         pressKey("ArrowLeft");
-        expect(selectedName()).toBe("gamma");
-        expect(entryNamed("gamma").classList.contains("collapsed")).toBe(true);
+        assert.equal(selectedName(), "gamma");
+        assert.equal(entryNamed("gamma").classList.contains("collapsed"), true);
         pressKey("ArrowLeft");
-        expect(selectedName()).toBe("Beta");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(true);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
       });
 
       it("confirms with Enter and focuses the editor", async () => {
@@ -806,7 +841,7 @@ describe("outline-view", () => {
         pressKey("Enter");
 
         await waitForEditorFocus([4, 2]);
-        expect(editor.getCursorBufferPosition().isEqual([4, 2])).toBe(true);
+        assert.equal(editor.getCursorBufferPosition().isEqual([4, 2]), true);
       });
 
       it("previews keyboard selections without taking focus from the list", async () => {
@@ -815,26 +850,26 @@ describe("outline-view", () => {
         view.setSelectedSymbol(null);
         editor.setCursorBufferPosition([11, 0]);
         view.focus();
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBeUndefined();
-        expect(editor.getCursorBufferPosition().isEqual([11, 0])).toBe(true);
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), undefined);
+        assert.equal(editor.getCursorBufferPosition().isEqual([11, 0]), true);
 
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("alpha");
-        expect(currentName()).toBe("alpha");
+        assert.equal(selectedName(), "alpha");
+        assert.equal(currentName(), "alpha");
         pressKey("ArrowDown");
         await waitForFrames(() => editor.getCursorBufferPosition().isEqual([3, 0]), {
           description: "the keyboard selection to preview its symbol",
         });
 
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("Beta");
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "Beta");
+        assert.equal(document.activeElement, view.refs.scroller);
       });
 
       it("uses Tab to switch focus and Escape to clear search from either surface", async () => {
         pressKey("Tab");
-        expect(view.refs.searchEditor.element.contains(document.activeElement)).toBe(true);
+        assert.equal(view.refs.searchEditor.element.contains(document.activeElement), true);
         view.refs.searchEditor.setText("gm");
         await waitForFrames(() => names().length === 1, {
           description: "the search to filter symbols",
@@ -843,21 +878,21 @@ describe("outline-view", () => {
         await waitForFrames(() => names().length === 3, {
           description: "Escape in search to restore the full outline",
         });
-        expect(view.refs.searchEditor.getText()).toBe("");
-        expect(view.refs.searchEditor.element.contains(document.activeElement)).toBe(true);
+        assert.equal(view.refs.searchEditor.getText(), "");
+        assert.equal(view.refs.searchEditor.element.contains(document.activeElement), true);
 
         view.refs.searchEditor.setText("gm");
         await waitForFrames(() => names().length === 1, {
           description: "the search to filter symbols again",
         });
         pressKey("Tab");
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(document.activeElement, view.refs.scroller);
         pressKey("Escape");
         await waitForFrames(() => names().length === 3, {
           description: "Escape in the list to restore the full outline",
         });
-        expect(view.refs.searchEditor.getText()).toBe("");
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(view.refs.searchEditor.getText(), "");
+        assert.equal(document.activeElement, view.refs.scroller);
       });
 
       it("keeps Left, Right, Home, and End local to the focused search editor", async () => {
@@ -872,17 +907,17 @@ describe("outline-view", () => {
         searchEditor.setCursorBufferPosition([0, 1]);
 
         pressKey("ArrowLeft");
-        expect(searchEditor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
+        assert.equal(searchEditor.getCursorBufferPosition().isEqual([0, 0]), true);
         pressKey("ArrowRight");
-        expect(searchEditor.getCursorBufferPosition().isEqual([0, 1])).toBe(true);
+        assert.equal(searchEditor.getCursorBufferPosition().isEqual([0, 1]), true);
         pressKey("Home");
-        expect(searchEditor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
+        assert.equal(searchEditor.getCursorBufferPosition().isEqual([0, 0]), true);
         pressKey("End");
-        expect(searchEditor.getCursorBufferPosition().isEqual([0, 1])).toBe(true);
+        assert.equal(searchEditor.getCursorBufferPosition().isEqual([0, 1]), true);
 
-        expect(selectedName()).toBe("Beta");
-        expect(entryNamed("Beta").classList.contains("collapsed")).toBe(false);
-        expect(searchEditor.element.contains(document.activeElement)).toBe(true);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(entryNamed("Beta").classList.contains("collapsed"), false);
+        assert.equal(searchEditor.element.contains(document.activeElement), true);
       });
 
       it("starts from the current filtered entry and gives the list focus on movement", async () => {
@@ -895,31 +930,31 @@ describe("outline-view", () => {
         const currentIndex = choices.indexOf("alpha");
 
         pressKey("ArrowDown");
-        expect(selectedName()).toBe(choices[(currentIndex + 1) % choices.length]);
+        assert.equal(selectedName(), choices[(currentIndex + 1) % choices.length]);
         pressKey("ArrowDown");
-        expect(selectedName()).toBe(choices[(currentIndex + 2) % choices.length]);
+        assert.equal(selectedName(), choices[(currentIndex + 2) % choices.length]);
         pressKey("ArrowUp");
-        expect(selectedName()).toBe(choices[(currentIndex + 1) % choices.length]);
+        assert.equal(selectedName(), choices[(currentIndex + 1) % choices.length]);
         pressKey("ArrowUp");
-        expect(selectedName()).toBe("alpha");
+        assert.equal(selectedName(), "alpha");
 
-        expect(editor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(editor.getCursorBufferPosition().isEqual([0, 0]), true);
+        assert.equal(document.activeElement, view.refs.scroller);
       });
 
       it("keeps keyboard selection independent of current cursor tracking", () => {
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("alpha");
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "alpha");
 
         editor.setCursorBufferPosition([5, 3]);
-        expect(currentName()).toBe("gamma");
-        expect(selectedName()).toBe("Beta");
+        assert.equal(currentName(), "gamma");
+        assert.equal(selectedName(), "Beta");
         pressKey("ArrowUp");
-        expect(selectedName()).toBe("alpha");
-        expect(currentName()).toBe("gamma");
-        expect(view.element.querySelectorAll("li.selected").length).toBe(1);
-        expect(view.element.querySelectorAll("li.current").length).toBe(1);
+        assert.equal(selectedName(), "alpha");
+        assert.equal(currentName(), "gamma");
+        assert.equal(view.element.querySelectorAll("li.selected").length, 1);
+        assert.equal(view.element.querySelectorAll("li.current").length, 1);
       });
 
       it("shows current text in bold and keyboard choice with a dotted row outline", () => {
@@ -929,15 +964,15 @@ describe("outline-view", () => {
         const gamma = entryNamed("gamma");
         const gammaName = gamma.querySelector(".name-inner");
 
-        expect(Number(getComputedStyle(betaName).fontWeight)).toBeGreaterThanOrEqual(600);
-        expect(Number(getComputedStyle(gammaName).fontWeight)).toBe(400);
-        expect(getComputedStyle(gamma).outlineStyle).toBe("dotted");
-        expect(getComputedStyle(gamma, "::before").display).toBe("none");
+        assert.ok(Number(getComputedStyle(betaName).fontWeight) >= 600);
+        assert.equal(Number(getComputedStyle(gammaName).fontWeight), 400);
+        assert.equal(getComputedStyle(gamma).outlineStyle, "dotted");
+        assert.equal(getComputedStyle(gamma, "::before").display, "none");
 
         editor.setCursorBufferPosition([5, 3]);
-        expect(Number(getComputedStyle(betaName).fontWeight)).toBe(400);
-        expect(Number(getComputedStyle(gammaName).fontWeight)).toBeGreaterThanOrEqual(600);
-        expect(getComputedStyle(gamma).outlineStyle).toBe("dotted");
+        assert.equal(Number(getComputedStyle(betaName).fontWeight), 400);
+        assert.ok(Number(getComputedStyle(gammaName).fontWeight) >= 600);
+        assert.equal(getComputedStyle(gamma).outlineStyle, "dotted");
       });
 
       it("keeps selected leaf and branch text normal under the real One UI theme", () => {
@@ -962,18 +997,22 @@ describe("outline-view", () => {
               ? entry.querySelector(":scope > .outline-view-option")
               : entry;
 
-            expect(getComputedStyle(row.querySelector(".name-inner")).color).toBe(
+            assert.equal(
+              getComputedStyle(row.querySelector(".name-inner")).color,
               "rgb(17, 34, 51)",
             );
-            expect(getComputedStyle(row).outlineStyle).toBe("dotted");
-            expect(getComputedStyle(row).outlineColor).toBe("rgb(171, 205, 239)");
-            expect(getComputedStyle(entry, "::before").display).toBe("none");
-            expect(
-              Number(getComputedStyle(entryNamed("Beta").querySelector(".name-inner")).fontWeight),
-            ).toBeGreaterThanOrEqual(600);
-            expect(
+            assert.equal(getComputedStyle(row).outlineStyle, "dotted");
+            assert.equal(getComputedStyle(row).outlineColor, "rgb(171, 205, 239)");
+            assert.equal(getComputedStyle(entry, "::before").display, "none");
+            assert.ok(
+              Number(
+                getComputedStyle(entryNamed("Beta").querySelector(".name-inner")).fontWeight,
+              ) >= 600,
+            );
+            assert.equal(
               Number(getComputedStyle(entryNamed("gamma").querySelector(".name-inner")).fontWeight),
-            ).toBe(400);
+              400,
+            );
           }
         } finally {
           themeStyle?.dispose();
@@ -990,28 +1029,28 @@ describe("outline-view", () => {
         await waitForFrames(() => performance.now() - started > 100, {
           description: "an internal focus change to outlast the selection reset delay",
         });
-        expect(selectedName()).toBe("Beta");
-        expect(view.refs.searchEditor.element.contains(document.activeElement)).toBe(true);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(view.refs.searchEditor.element.contains(document.activeElement), true);
         pressKey("Tab");
-        expect(selectedName()).toBe("Beta");
-        expect(document.activeElement).toBe(view.refs.scroller);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(document.activeElement, view.refs.scroller);
 
         lumine.views.getView(editor).focus();
         await waitForFrames(() => selectedName() === undefined, {
           description: "keyboard selection to clear after the outline loses focus",
         });
-        expect(currentName()).toBe("alpha");
+        assert.equal(currentName(), "alpha");
         editor.setCursorBufferPosition([5, 3]);
         view.focus();
-        expect(selectedName()).toBeUndefined();
+        assert.equal(selectedName(), undefined);
         pressKey("ArrowDown");
-        expect(selectedName()).toBe("alpha");
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), "alpha");
+        assert.equal(currentName(), "gamma");
       });
 
       it("maps a current child to its collapsed parent and restores it when expanded", () => {
         editor.setCursorBufferPosition([5, 3]);
-        expect(currentName()).toBe("gamma");
+        assert.equal(currentName(), "gamma");
         view.setSelectedSymbol(registry.symbols[1]);
         view.focusSearch();
         lumine.commands.dispatch(
@@ -1019,14 +1058,14 @@ describe("outline-view", () => {
           "outline-view:collapse-selected-entry",
         );
 
-        expect(document.activeElement).toBe(view.refs.scroller);
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("Beta");
-        expect(view.currentSymbol).toBe(registry.symbols[1].children[0]);
+        assert.equal(document.activeElement, view.refs.scroller);
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "Beta");
+        assert.equal(view.currentSymbol, registry.symbols[1].children[0]);
         pressKey("ArrowRight");
-        expect(currentName()).toBe("gamma");
-        expect(selectedName()).toBe("Beta");
-        expect(editor.getCursorBufferPosition().isEqual([5, 3])).toBe(true);
+        assert.equal(currentName(), "gamma");
+        assert.equal(selectedName(), "Beta");
+        assert.equal(editor.getCursorBufferPosition().isEqual([5, 3]), true);
       });
 
       it("preserves visible selection across config, search, and registry refreshes", async () => {
@@ -1036,58 +1075,64 @@ describe("outline-view", () => {
         await waitForFrames(() => view.element.classList.contains("with-ellipsis-strategy"), {
           description: "the changed configuration to redraw the outline",
         });
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "gamma");
 
         view.refs.searchEditor.setText("a");
         await waitForFrames(() => view.searchResults?.length === 3, {
           description: "all symbols to survive the query",
         });
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "gamma");
         registry.symbols = makeSymbolRegistry().symbols;
         registry.invalidate({ editor });
         await view.populateForEditor(editor);
-        expect(selectedName()).toBe("Beta");
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), "Beta");
+        assert.equal(currentName(), "gamma");
 
         view.refs.searchEditor.setText("gm");
         await waitForFrames(() => names().length === 1, {
           description: "the query to hide the previous keyboard selection",
         });
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), "gamma");
         await view.clearSearch();
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBe("gamma");
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), "gamma");
       });
 
       it("creates no keyboard selection from focus, search, or refreshed symbols", async () => {
-        expect(selectedName()).toBeUndefined();
+        assert.equal(selectedName(), undefined);
         view.focus();
-        expect(selectedName()).toBeUndefined();
+        assert.equal(selectedName(), undefined);
         view.refs.searchEditor.setText("gm");
         await waitForFrames(() => names().length === 1, {
           description: "the query to show a single result without selecting it",
         });
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBeUndefined();
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), undefined);
         await view.clearSearch();
         registry.invalidate({ editor });
         await view.populateForEditor(editor);
-        expect(selectedName()).toBeUndefined();
-        expect(currentName()).toBe("alpha");
+        assert.equal(selectedName(), undefined);
+        assert.equal(currentName(), "alpha");
 
         editor.setCursorBufferPosition([11, 0]);
         pressKey("Enter");
         await waitForEditorFocus([0, 0]);
-        expect(selectedName()).toBeUndefined();
+        assert.equal(selectedName(), undefined);
       });
 
-      it("keeps the newer editor active when Alt navigation finishes clearing search", async () => {
+      it("keeps the newer editor active when Alt navigation finishes clearing search", async (t) => {
         view.setSelectedSymbol(registry.symbols[1].children[0]);
         const clearing = Promise.withResolvers();
-        const clearSearch = spyOn(view, "clearSearch").and.returnValue(clearing.promise);
+        const clearSearch = t.mock.method(
+          view,
+          "clearSearch",
+          ((value) => () => {
+            return value;
+          })(clearing.promise),
+        );
         const position = editor.getCursorBufferPosition();
         const navigation = lumine.commands.dispatch(
           view.refs.scroller,
@@ -1095,19 +1140,19 @@ describe("outline-view", () => {
         );
         let nextEditor;
         try {
-          if (clearSearch.calls.count() !== 1)
+          if (clearSearch.mock.callCount() !== 1)
             throw new Error("Alt navigation did not enter the delayed search clear.");
           nextEditor = await lumine.workspace.open();
-          expect(view.activeEditor).toBe(nextEditor);
-          const open = spyOn(lumine.workspace, "open").and.callThrough();
+          assert.equal(view.activeEditor, nextEditor);
+          const open = t.mock.method(lumine.workspace, "open");
 
           clearing.resolve();
           await navigation;
 
-          expect(open).not.toHaveBeenCalled();
-          expect(lumine.workspace.getCenter().getActivePaneItem()).toBe(nextEditor);
-          expect(editor.getCursorBufferPosition().isEqual(position)).toBe(true);
-          expect(nextEditor.getCursorBufferPosition().isEqual([0, 0])).toBe(true);
+          assert.equal(open.mock.callCount(), 0);
+          assert.equal(lumine.workspace.getCenter().getActivePaneItem(), nextEditor);
+          assert.equal(editor.getCursorBufferPosition().isEqual(position), true);
+          assert.equal(nextEditor.getCursorBufferPosition().isEqual([0, 0]), true);
         } finally {
           clearing.resolve();
           await Promise.allSettled([navigation]);
@@ -1132,8 +1177,8 @@ describe("outline-view", () => {
           }
 
           await waitForEditorFocus([4, 2]);
-          expect(view.refs.searchEditor.getText()).toBe("gm");
-          expect(names()).toEqual(["gamma"]);
+          assert.equal(view.refs.searchEditor.getText(), "gm");
+          assert.deepEqual(names(), ["gamma"]);
         });
 
         it(`clears search and focuses the editor with Alt ${route}`, async () => {
@@ -1155,7 +1200,7 @@ describe("outline-view", () => {
           await waitForFrames(() => names().length === 3, {
             description: "Alt navigation to restore the full outline",
           });
-          expect(view.refs.searchEditor.getText()).toBe("");
+          assert.equal(view.refs.searchEditor.getText(), "");
         });
 
         it(`adds a cursor and retains panel focus with the primary modifier and ${route}`, async () => {
@@ -1183,30 +1228,33 @@ describe("outline-view", () => {
               );
           }
 
-          expect(editor.getCursorBufferPositions().map((point) => point.toArray())).toEqual([
-            [0, 0],
-            [4, 2],
-          ]);
-          expect(view.refs.searchEditor.getText()).toBe("gm");
-          expect(document.activeElement).toBe(view.refs.scroller);
-          expect(currentName()).toBe("gamma");
-          expect(selectedName()).toBe("gamma");
+          assert.deepEqual(
+            editor.getCursorBufferPositions().map((point) => point.toArray()),
+            [
+              [0, 0],
+              [4, 2],
+            ],
+          );
+          assert.equal(view.refs.searchEditor.getText(), "gm");
+          assert.equal(document.activeElement, view.refs.scroller);
+          assert.equal(currentName(), "gamma");
+          assert.equal(selectedName(), "gamma");
         });
       }
 
       for (const platform of ["win32", "linux", "darwin"]) {
-        it(`uses the platform's primary click modifier on ${platform}`, () => {
-          const activate = spyOn(view, "activateSymbol");
+        it(`uses the platform's primary click modifier on ${platform}`, (t) => {
+          const activate = t.mock.method(view, "activateSymbol", () => {});
           const target = entryNamed("gamma").querySelector(".name-inner");
           const descriptor = Object.getOwnPropertyDescriptor(process, "platform");
           Object.defineProperty(process, "platform", { ...descriptor, value: platform });
           try {
             target.dispatchEvent(new MouseEvent("click", { bubbles: true, ctrlKey: true }));
-            if (platform === "darwin") expect(activate).not.toHaveBeenCalled();
-            else expect(activate.calls.mostRecent().args[1].addCursor).toBe(true);
-            activate.calls.reset();
+            if (platform === "darwin") assert.equal(activate.mock.callCount(), 0);
+            else assert.equal(activate.mock.calls.at(-1).arguments[1].addCursor, true);
+            activate.mock.resetCalls();
             target.dispatchEvent(new MouseEvent("click", { bubbles: true, metaKey: true }));
-            expect(activate.calls.mostRecent().args[1].addCursor).toBe(platform === "darwin");
+            assert.equal(activate.mock.calls.at(-1).arguments[1].addCursor, platform === "darwin");
           } finally {
             Object.defineProperty(process, "platform", descriptor);
           }
@@ -1230,21 +1278,21 @@ describe("outline-view", () => {
       await waitForFrames(() => names().length === 1 && names()[0] === "ready", {
         description: "the invalidated registry result to render",
       });
-      expect(selectedName()).toBeUndefined();
-      expect(currentName()).toBeUndefined();
+      assert.equal(selectedName(), undefined);
+      assert.equal(currentName(), undefined);
     });
 
     it("follows the workspace center while the outline dock has focus", async () => {
       view.toggleFocus();
       const center = lumine.workspace.getCenter();
-      expect(lumine.workspace.getActivePaneContainer()).not.toBe(center);
+      assert.notEqual(lumine.workspace.getActivePaneContainer(), center);
 
       const nextEditor = lumine.workspace.buildTextEditor();
       center.getActivePane().addItem(nextEditor);
       center.getActivePane().activateItem(nextEditor);
 
-      expect(lumine.workspace.getActivePaneContainer()).not.toBe(center);
-      expect(view.activeEditor).toBe(nextEditor);
+      assert.notEqual(lumine.workspace.getActivePaneContainer(), center);
+      assert.equal(view.activeEditor, nextEditor);
 
       const plainItem = {
         element: document.createElement("div"),
@@ -1253,13 +1301,13 @@ describe("outline-view", () => {
       center.getActivePane().addItem(plainItem);
       center.getActivePane().activateItem(plainItem);
 
-      expect(view.activeEditor).toBeNull();
+      assert.equal(view.activeEditor, null);
       await waitForFrames(() => names().length === 0, {
         description: "the outline to clear for a non-editor center item",
       });
     });
 
-    it("resolves the active symbol once when multiple cursors move", () => {
+    it("resolves the active symbol once when multiple cursors move", (t) => {
       editor.setSelectedBufferRanges([
         [
           [0, 1],
@@ -1274,11 +1322,11 @@ describe("outline-view", () => {
           [8, 1],
         ],
       ]);
-      const getActiveSymbol = spyOn(view, "getActiveSymbolForEditor").and.callThrough();
+      const getActiveSymbol = t.mock.method(view, "getActiveSymbolForEditor");
 
       editor.selectRight();
 
-      expect(getActiveSymbol.calls.count()).toBe(1);
+      assert.equal(getActiveSymbol.mock.callCount(), 1);
     });
 
     it("hides ignored symbol kinds and their descendants", async () => {
@@ -1286,56 +1334,55 @@ describe("outline-view", () => {
       await waitForFrames(() => names().length === 1, {
         description: "ignored symbols to disappear from the outline",
       });
-      expect(names()).toEqual(["alpha"]);
+      assert.deepEqual(names(), ["alpha"]);
     });
 
     it("filters symbols from the search panel and clears the query", async () => {
-      expect(view.refs.searchEditor.getPlaceholderText()).toBe("Search...");
+      assert.equal(view.refs.searchEditor.getPlaceholderText(), "Search...");
 
       view.refs.searchEditor.setText("gm");
       await waitForFrames(() => names().length === 1, {
         description: "the outline search results to render",
       });
-      expect(names()).toEqual(["gamma"]);
-      expect(view.element.querySelectorAll(".character-match").length).toBe(2);
+      assert.deepEqual(names(), ["gamma"]);
+      assert.equal(view.element.querySelectorAll(".character-match").length, 2);
 
       lumine.commands.dispatch(view.refs.searchEditor.element, "outline-view:clear-search");
       await waitForFrames(() => names().length === 3, {
         description: "the full outline to return after clearing the search",
       });
-      expect(view.refs.searchEditor.getText()).toBe("");
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
+      assert.equal(view.refs.searchEditor.getText(), "");
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
     });
   });
   describe("asynchronous symbol generations", () => {
-    let registry;
-
-    beforeAll(() => (useMockClock = true));
-    afterAll(() => (useMockClock = false));
-
-    beforeEach(async () => {
+    let registry, tick;
+    beforeEach(async (t) => {
       registry = makeSymbolRegistry();
       providerDisposable = mainModule.consumeSymbolRegistry(registry);
       await openEditorAndView();
+      t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+      tick = (ms) => t.mock.timers.tick(ms);
     });
 
     it("clears current unavailable results and selection while preserving empty results", async () => {
       editor.setCursorBufferPosition([4, 3]);
-      expect(currentName()).toBe("gamma");
+      assert.equal(currentName(), "gamma");
       view.setSelectedSymbol(registry.symbols[1]);
-      expect(view.getSelectedSymbol()).not.toBeNull();
+      assert.notEqual(view.getSelectedSymbol(), null);
       registry.symbols = null;
       registry.invalidate();
       await waitForFrames(() => names().length === 0, {
         description: "unavailable results to clear the old outline",
       });
-      expect(view.getSelectedSymbol()).toBeNull();
-      expect(currentName()).toBeUndefined();
-      expect(view.currentSymbol).toBeNull();
-      expect(view.element.querySelector("background-tips").textContent).toBe(
+      assert.equal(view.getSelectedSymbol(), null);
+      assert.equal(currentName(), undefined);
+      assert.equal(view.currentSymbol, null);
+      assert.equal(
+        view.element.querySelector("background-tips").textContent,
         "Symbol information is unavailable.",
       );
-      expect(view.editorSymbolsList.has(editor)).toBe(false);
+      assert.equal(view.editorSymbolsList.has(editor), false);
       registry.symbols = [];
       registry.invalidate();
       await waitForFrames(
@@ -1356,8 +1403,8 @@ describe("outline-view", () => {
       await current;
       pending[0](null);
       await flushMicrotasks();
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
-      expect(view.symbols).toBe(registry.symbols);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
+      assert.equal(view.symbols, registry.symbols);
     });
 
     it("replaces a fast refresh without clearing the tree or cursor and keyboard highlights", async () => {
@@ -1368,13 +1415,13 @@ describe("outline-view", () => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
       registry.invalidate({ editor });
-      advanceClock(199);
+      tick(199);
       await view.update();
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
-      expect(selectedName()).toBe("Beta");
-      expect(currentName()).toBe("gamma");
-      expect(view.refs.list).toBe(previousList);
-      expect(view.element.querySelector("background-tips")).toBeNull();
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
+      assert.equal(selectedName(), "Beta");
+      assert.equal(currentName(), "gamma");
+      assert.equal(view.refs.list, previousList);
+      assert.equal(view.element.querySelector("background-tips"), null);
 
       registry.symbols = makeSymbolRegistry().symbols;
       registry.symbols[0].name = "updated";
@@ -1382,12 +1429,12 @@ describe("outline-view", () => {
       await waitForFrames(() => names()[0] === "updated", {
         description: "the refreshed tree to replace the retained outline",
       });
-      expect(selectedName()).toBe("Beta");
-      expect(currentName()).toBe("gamma");
-      expect(view.element.querySelector("background-tips")).toBeNull();
-      advanceClock(1000);
+      assert.equal(selectedName(), "Beta");
+      assert.equal(currentName(), "gamma");
+      assert.equal(view.element.querySelector("background-tips"), null);
+      tick(1000);
       await view.update();
-      expect(names()).toEqual(["updated", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["updated", "Beta", "gamma"]);
     });
 
     it("clears symbols after the refresh grace period and restores keyboard selection on completion", async () => {
@@ -1396,12 +1443,12 @@ describe("outline-view", () => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
       registry.invalidate({ editor });
-      expect(view.symbols).toBe(registry.symbols);
-      expect(selectedName()).toBe("Beta");
-      advanceClock(200);
-      expect(view.symbols).toBeNull();
-      expect(view.getSelectedSymbol()).toBeNull();
-      expect(view.currentSymbol).toBeNull();
+      assert.equal(view.symbols, registry.symbols);
+      assert.equal(selectedName(), "Beta");
+      tick(200);
+      assert.equal(view.symbols, null);
+      assert.equal(view.getSelectedSymbol(), null);
+      assert.equal(view.currentSymbol, null);
       await waitForFrames(() => names().length === 0, {
         description: "obsolete outline entries to clear before the source replies",
       });
@@ -1410,27 +1457,27 @@ describe("outline-view", () => {
       await waitForFrames(() => selectedName() === "Beta", {
         description: "the refreshed symbols to restore the previous keyboard selection",
       });
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
     });
 
     it("restarts the grace period without accepting earlier timers or responses", async () => {
       const pending = [];
       registry.getFileSymbolTree = () => new Promise((resolve) => pending.push(resolve));
       registry.invalidate({ editor });
-      advanceClock(150);
+      tick(150);
       registry.invalidate({ editor });
-      advanceClock(100);
+      tick(100);
       await view.update();
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
       pending[1](makeSymbolRegistry().symbols);
       await flushMicrotasks();
       await view.update();
       pending[0](null);
       await flushMicrotasks();
-      advanceClock(1000);
+      tick(1000);
       await view.update();
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
-      expect(view.element.querySelector("background-tips")).toBeNull();
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
+      assert.equal(view.element.querySelector("background-tips"), null);
     });
 
     it("keeps refresh timers and responses from clearing a newly active editor", async () => {
@@ -1446,12 +1493,12 @@ describe("outline-view", () => {
       await waitForFrames(() => names()[0] === "next", {
         description: "the newly active editor's outline to render",
       });
-      advanceClock(200);
+      tick(200);
       complete(null);
       await flushMicrotasks();
       await view.update();
-      expect(view.activeEditor).toBe(nextEditor);
-      expect(names()).toEqual(["next", "Beta", "gamma"]);
+      assert.equal(view.activeEditor, nextEditor);
+      assert.deepEqual(names(), ["next", "Beta", "gamma"]);
     });
 
     it("cancels a pending refresh when the symbol registry is replaced", async () => {
@@ -1464,23 +1511,23 @@ describe("outline-view", () => {
       await waitForFrames(() => names()[0] === "replacement", {
         description: "the replacement registry's tree to render",
       });
-      advanceClock(200);
+      tick(200);
       complete(null);
       await flushMicrotasks();
       await view.update();
-      expect(names()).toEqual(["replacement", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["replacement", "Beta", "gamma"]);
     });
 
-    it("cancels a pending refresh when its view is destroyed", async () => {
+    it("cancels a pending refresh when its view is destroyed", async (t) => {
       let complete;
       registry.getFileSymbolTree = () => new Promise((resolve) => (complete = resolve));
       registry.invalidate({ editor });
       await lumine.workspace.paneForItem(view).destroyItem(view);
-      const setSymbols = spyOn(view, "setSymbols").and.callThrough();
-      advanceClock(200);
+      const setSymbols = t.mock.method(view, "setSymbols");
+      tick(200);
       complete(null);
       await flushMicrotasks();
-      expect(setSymbols).not.toHaveBeenCalled();
+      assert.equal(setSymbols.mock.callCount(), 0);
     });
 
     it("does not restore keyboard selection into another symbol source", async () => {
@@ -1490,9 +1537,9 @@ describe("outline-view", () => {
       registry.symbols[1].providerId = "second-source";
       registry.invalidate({ editor });
       await view.populateForEditor(editor);
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
-      expect(view.getSelectedSymbol()).toBeNull();
-      expect(selectedName()).toBeUndefined();
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
+      assert.equal(view.getSelectedSymbol(), null);
+      assert.equal(selectedName(), undefined);
     });
 
     it("discards ranges returned after the buffer changed during a request", async () => {
@@ -1502,15 +1549,15 @@ describe("outline-view", () => {
       editor.insertText("\n");
       complete(registry.symbols);
       await pending;
-      advanceClock(199);
+      tick(199);
       await view.update();
-      expect(names()).toEqual(["alpha", "Beta", "gamma"]);
-      expect(view.symbols).toBe(registry.symbols);
-      expect(view.editorSymbolsList.has(editor)).toBe(false);
-      advanceClock(1);
+      assert.deepEqual(names(), ["alpha", "Beta", "gamma"]);
+      assert.equal(view.symbols, registry.symbols);
+      assert.equal(view.editorSymbolsList.has(editor), false);
+      tick(1);
       await view.update();
-      expect(names()).toEqual([]);
-      expect(view.symbols).toBeNull();
+      assert.deepEqual(names(), []);
+      assert.equal(view.symbols, null);
     });
 
     it("accepts fresh symbols when folding changes only the editor display", async () => {
@@ -1521,12 +1568,12 @@ describe("outline-view", () => {
         [0, 0],
         [1, 0],
       ]);
-      expect(editor.isFoldedAtBufferRow(0)).toBe(true);
+      assert.equal(editor.isFoldedAtBufferRow(0), true);
       const symbols = makeSymbolRegistry().symbols;
       symbols[0].name = "updated";
       complete(symbols);
       await pending;
-      expect(names()).toEqual(["updated", "Beta", "gamma"]);
+      assert.deepEqual(names(), ["updated", "Beta", "gamma"]);
     });
   });
 });

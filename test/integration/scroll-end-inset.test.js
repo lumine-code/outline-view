@@ -1,4 +1,6 @@
-const OutlineView = require("../lib/outline-view");
+const { describe, it } = require("node:test");
+const assert = require("node:assert/strict");
+const OutlineView = require("../../lib/outline-view");
 
 describe("Outline horizontal overlay reveal", () => {
   it("keeps the selected row above the rail and restores the full viewport without it", () => {
@@ -9,15 +11,15 @@ describe("Outline horizontal overlay reveal", () => {
     const filler = document.createElement("div");
     filler.style.height = "200px";
     scroller.append(entry, filler);
-    jasmine.attachToDOM(scroller);
+    globalThis.attachToDOM(scroller);
     const view = Object.create(OutlineView.prototype);
     view.refs = { scroller };
     view.scrollbarGeometry = { scrollEndInset: 10 };
     view.scrollEntryIntoViewIfNeeded(entry);
-    expect(scroller.scrollTop).toBe(10);
+    assert.equal(scroller.scrollTop, 10);
     scroller.scrollTop = 0;
     view.scrollbarGeometry = { scrollEndInset: 0 };
     view.scrollEntryIntoViewIfNeeded(entry);
-    expect(scroller.scrollTop).toBe(0);
+    assert.ok(scroller.scrollTop === 0);
   });
 });

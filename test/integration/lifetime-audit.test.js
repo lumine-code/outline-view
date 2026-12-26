@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { Emitter, Point, Range } = require("lumine");
 describe("Outline service and pane lifetime audit", () => {
   // Analysis fixtures use a real grammar; None deliberately disables this package.
@@ -6,7 +8,7 @@ describe("Outline service and pane lifetime audit", () => {
   });
 
   let main, editor, view, leases, emitters, gates, work;
-  function registry() {
+  function registry(t) {
     const emitter = new Emitter();
     emitters.push(emitter);
     const tree = [
@@ -21,7 +23,7 @@ describe("Outline service and pane lifetime audit", () => {
       getFileSymbolTree: async () => tree,
       peekFileSymbolTree: () => tree,
       onDidInvalidateFileSymbols: (cb) => emitter.on("invalidate", cb),
-      destroy: jasmine.createSpy("borrowed registry destroy"),
+      destroy: t.mock.fn(),
     };
   }
   function provide(value) {
@@ -36,8 +38,7 @@ describe("Outline service and pane lifetime audit", () => {
     return { promise, resolve };
   }
   beforeEach(async () => {
-    jasmine.useRealClock();
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     leases = [];
     emitters = [];
     gates = [];
@@ -61,35 +62,35 @@ describe("Outline service and pane lifetime audit", () => {
     editor.destroy();
     await new Promise((resolve) => lumine.views.updateDocument(resolve));
   });
-  it("keeps the same borrowed registry until the last actual service edge ends", () => {
-    const payload = registry(),
+  it("keeps the same borrowed registry until the last actual service edge ends", (t) => {
+    const payload = registry(t),
       first = provide(payload),
       second = provide(payload);
     view = main.getOutlineView();
     first.dispose();
-    expect(main.registry).toBe(payload);
-    expect(view.registry).toBe(payload);
-    expect(payload.destroy).not.toHaveBeenCalled();
+    assert.equal(main.registry, payload);
+    assert.equal(view.registry, payload);
+    assert.equal(payload.destroy.mock.callCount(), 0);
     second.dispose();
-    expect(main.registry).toBeNull();
+    assert.equal(main.registry, null);
   });
-  it("falls back to the newest remaining live registry after a distinct provider withdraws", () => {
-    const older = registry(),
-      newer = registry();
+  it("falls back to the newest remaining live registry after a distinct provider withdraws", (t) => {
+    const older = registry(t),
+      newer = registry(t);
     provide(older);
     const second = provide(newer);
     view = main.getOutlineView();
-    expect(view.registry).toBe(newer);
+    assert.equal(view.registry, newer);
     second.dispose();
-    expect(main.registry).toBe(older);
-    expect(view.registry).toBe(older);
-    expect(older.destroy).not.toHaveBeenCalled();
-    expect(newer.destroy).not.toHaveBeenCalled();
+    assert.equal(main.registry, older);
+    assert.equal(view.registry, older);
+    assert.equal(older.destroy.mock.callCount(), 0);
+    assert.equal(newer.destroy.mock.callCount(), 0);
   });
   it("does not reveal an old view while its real pane retirement is pending", async () => {
     view = main.getOutlineView();
     const closeGate = deferred();
-    expect(view.show()).toBeTrue();
+    assert.equal(view.show(), true);
     const pane = lumine.workspace.paneForItem(view);
     const close = pane.onWillDestroyItem(({ item }) =>
       item === view ? closeGate.promise : undefined,
@@ -97,11 +98,11 @@ describe("Outline service and pane lifetime audit", () => {
     leases.push(close);
     const closing = main.deactivate();
     work.push(closing);
-    expect(main.subscriptions).toBeNull();
+    assert.equal(main.subscriptions, null);
     const dock = lumine.workspace.paneContainerForItem(view);
     dock.hide();
-    expect(view.show()).toBeFalse();
-    expect(dock.isVisible()).toBeFalse();
+    assert.equal(view.show(), false);
+    assert.equal(dock.isVisible(), false);
     closeGate.resolve();
     await closing;
   });
@@ -115,60 +116,66 @@ describe("Outline service and pane lifetime audit", () => {
     work.push(closing);
     main.activate();
     const replacement = main.getOutlineView();
-    expect(replacement).not.toBe(view);
+    assert.notEqual(replacement, view);
     gate.resolve();
     await closing;
-    expect(main.getOutlineView()).toBe(replacement);
+    assert.equal(main.getOutlineView(), replacement);
   });
-  it("shows a loading view immediately without stealing focus while symbols arrive", async () => {
+  it("shows a loading view immediately without stealing focus while symbols arrive", async (t) => {
     const gate = deferred(),
-      payload = registry();
+      payload = registry(t);
     const symbols = payload.peekFileSymbolTree();
     payload.peekFileSymbolTree = () => null;
     payload.getFileSymbolTree = () => gate.promise;
     provide(payload);
     view = main.getOutlineView();
     const focused = document.activeElement;
-    expect(view.show()).toBeTrue();
-    expect(lumine.workspace.paneContainerForItem(view).isVisible()).toBeTrue();
-    expect(view.element.querySelector("[role=status]").textContent).toBe("Loading symbols…");
-    expect(document.activeElement).toBe(focused);
+    assert.equal(view.show(), true);
+    assert.equal(lumine.workspace.paneContainerForItem(view).isVisible(), true);
+    assert.equal(view.element.querySelector("[role=status]").textContent, "Loading symbols…");
+    assert.equal(document.activeElement, focused);
     gate.resolve(symbols);
     await conditionPromise(() => view.element.querySelector("li.outline-view-entry"));
-    expect(view.element.querySelector("[role=status]")).toBeNull();
-    expect(document.activeElement).toBe(focused);
+    assert.equal(view.element.querySelector("[role=status]"), null);
+    assert.equal(document.activeElement, focused);
   });
-  it("does not reopen the previous editor after a symbol action clears search", async () => {
-    const payload = registry();
+  it("does not reopen the previous editor after a symbol action clears search", async (t) => {
+    const payload = registry(t);
     provide(payload);
     view = main.getOutlineView();
     const clearing = deferred();
-    spyOn(view, "clearSearch").and.returnValue(clearing.promise);
+    t.mock.method(
+      view,
+      "clearSearch",
+      ((value) => () => {
+        return value;
+      })(clearing.promise),
+    );
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0], { clearSearch: true });
     work.push(action);
     const replacement = await lumine.workspace.open();
     try {
-      expect(view.activeEditor).toBe(replacement);
-      const open = spyOn(lumine.workspace, "open").and.callThrough();
-      const cursor = spyOn(editor, "setCursorBufferPosition");
+      assert.equal(view.activeEditor, replacement);
+      const open = t.mock.method(lumine.workspace, "open");
+      const cursor = t.mock.method(editor, "setCursorBufferPosition", () => {});
       clearing.resolve();
       await action;
-      expect(open).not.toHaveBeenCalled();
-      expect(cursor).not.toHaveBeenCalled();
-      expect(lumine.workspace.getCenter().getActivePaneItem()).toBe(replacement);
+      assert.equal(open.mock.callCount(), 0);
+      assert.equal(cursor.mock.callCount(), 0);
+      assert.equal(lumine.workspace.getCenter().getActivePaneItem(), replacement);
     } finally {
       replacement.destroy();
     }
   });
-  it("cancels a pending symbol reveal when a different editor takes ownership", async () => {
-    const payload = registry();
+  it("cancels a pending symbol reveal when a different editor takes ownership", async (t) => {
+    const payload = registry(t);
     provide(payload);
     view = main.getOutlineView();
     const workspace = lumine.workspace;
     const open = workspace.open.bind(workspace);
     const opening = deferred();
     let signal;
-    spyOn(workspace, "open").and.callFake((target, options) => {
+    t.mock.method(workspace, "open", (target, options) => {
       if (target !== editor) return open(target, options);
       signal = options.signal;
       return opening.promise;
@@ -177,118 +184,130 @@ describe("Outline service and pane lifetime audit", () => {
     work.push(action);
     const replacement = await workspace.open();
     try {
-      expect(view.activeEditor).toBe(replacement);
-      expect(signal.aborted).toBe(true);
-      const cursor = spyOn(editor, "setCursorBufferPosition");
-      const scroll = spyOn(editor, "scrollToZone");
-      const focus = spyOn(lumine.views.getView(editor), "focus");
+      assert.equal(view.activeEditor, replacement);
+      assert.equal(signal.aborted, true);
+      const cursor = t.mock.method(editor, "setCursorBufferPosition", () => {});
+      const scroll = t.mock.method(editor, "scrollToZone", () => {});
+      const focus = t.mock.method(lumine.views.getView(editor), "focus", () => {});
       opening.resolve(editor);
       await action;
-      expect(cursor).not.toHaveBeenCalled();
-      expect(scroll).not.toHaveBeenCalled();
-      expect(focus).not.toHaveBeenCalled();
+      assert.equal(cursor.mock.callCount(), 0);
+      assert.equal(scroll.mock.callCount(), 0);
+      assert.equal(focus.mock.callCount(), 0);
     } finally {
       replacement.destroy();
     }
   });
-  it("releases a pending reveal when its symbol registry withdraws", async () => {
-    const payload = registry();
+  it("releases a pending reveal when its symbol registry withdraws", async (t) => {
+    const payload = registry(t);
     const edge = provide(payload);
     view = main.getOutlineView();
     const opening = deferred();
-    const open = spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
+    const open = t.mock.method(
+      lumine.workspace,
+      "open",
+      ((value) => () => {
+        return value;
+      })(opening.promise),
+    );
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);
-    const cursor = spyOn(editor, "setCursorBufferPosition");
+    const cursor = t.mock.method(editor, "setCursorBufferPosition", () => {});
     edge.dispose();
-    expect(open.calls.mostRecent().args[1].signal.aborted).toBeTrue();
+    assert.equal(open.mock.calls.at(-1).arguments[1].signal.aborted, true);
     await action;
     opening.resolve(editor);
     await Promise.resolve();
-    expect(cursor).not.toHaveBeenCalled();
+    assert.equal(cursor.mock.callCount(), 0);
   });
-  it("releases a pending reveal immediately when the same editor changes", async () => {
-    const payload = registry();
+  it("releases a pending reveal immediately when the same editor changes", async (t) => {
+    const payload = registry(t);
     provide(payload);
     view = main.getOutlineView();
     const opening = deferred();
-    const open = spyOn(lumine.workspace, "open").and.returnValue(opening.promise);
+    const open = t.mock.method(
+      lumine.workspace,
+      "open",
+      ((value) => () => {
+        return value;
+      })(opening.promise),
+    );
     const action = view.activateSymbol(payload.peekFileSymbolTree()[0]);
     work.push(action);
     editor.setText("changed after selection");
-    const cursor = spyOn(editor, "setCursorBufferPosition");
-    expect(open.calls.mostRecent().args[1].signal.aborted).toBeTrue();
+    const cursor = t.mock.method(editor, "setCursorBufferPosition", () => {});
+    assert.equal(open.mock.calls.at(-1).arguments[1].signal.aborted, true);
     await action;
     opening.resolve(editor);
     await Promise.resolve();
-    expect(view.activeEditor).toBe(editor);
-    expect(cursor).not.toHaveBeenCalled();
+    assert.equal(view.activeEditor, editor);
+    assert.equal(cursor.mock.callCount(), 0);
   });
-  it("settles loading when an edit invalidates the first response", async () => {
+  it("settles loading when an edit invalidates the first response", async (t) => {
     const gate = deferred(),
-      payload = registry();
+      payload = registry(t);
     const symbols = payload.peekFileSymbolTree();
     payload.peekFileSymbolTree = () => null;
     payload.getFileSymbolTree = () => gate.promise;
     provide(payload);
     view = main.getOutlineView();
-    expect(view.show()).toBeTrue();
-    expect(view.element.querySelector(".dock-loading")).not.toBeNull();
+    assert.equal(view.show(), true);
+    assert.notEqual(view.element.querySelector(".dock-loading"), null);
 
     editor.setText("new content");
     gate.resolve(symbols);
     await conditionPromise(() => !view.element.querySelector(".dock-loading"));
 
-    expect(view.element.querySelector("li.outline-view-entry")).toBeNull();
-    expect(view.element.textContent).toContain("Symbol information is unavailable.");
+    assert.equal(view.element.querySelector("li.outline-view-entry"), null);
+    assert.ok(view.element.textContent.includes("Symbol information is unavailable."));
   });
-  it("emits destruction once for repeated calls on an actual Etch view", async () => {
+  it("emits destruction once for repeated calls on an actual Etch view", async (t) => {
     view = main.getOutlineView();
-    const destroyed = jasmine.createSpy("destroyed");
+    const destroyed = t.mock.fn();
     view.onDidDestroy(destroyed);
     await view.destroy();
     await view.destroy();
-    expect(destroyed).toHaveBeenCalledTimes(1);
+    assert.equal(destroyed.mock.callCount(), 1);
   });
-  it("releases a native buffer change subscription while shared symbol data remains pending", async () => {
+  it("releases a native buffer change subscription while shared symbol data remains pending", async (t) => {
     const gate = deferred(),
-      payload = registry();
+      payload = registry(t);
     payload.getFileSymbolTree = () => gate.promise;
     provide(payload);
     const buffer = editor.getBuffer();
     const before = buffer.emitter.listenerCountForEventName("did-apply-changes");
     view = main.getOutlineView();
-    expect(buffer.emitter.listenerCountForEventName("did-apply-changes")).toBeGreaterThan(before);
+    assert.ok(buffer.emitter.listenerCountForEventName("did-apply-changes") > before);
     await view.destroy();
-    expect(buffer.emitter.listenerCountForEventName("did-apply-changes")).toBe(before);
-    expect(editor.isDestroyed()).toBe(false);
+    assert.equal(buffer.emitter.listenerCountForEventName("did-apply-changes"), before);
+    assert.equal(editor.isDestroyed(), false);
     gate.resolve([]);
   });
-  it("releases a real invalidation subscription returned by a factory that retires the view", async () => {
+  it("releases a real invalidation subscription returned by a factory that retires the view", async (t) => {
     view = main.getOutlineView();
-    const payload = registry();
+    const payload = registry(t);
     const subscribe = payload.onDidInvalidateFileSymbols;
     let subscription;
     payload.onDidInvalidateFileSymbols = (callback) => {
       subscription = subscribe(callback);
-      spyOn(subscription, "dispose").and.callThrough();
+      t.mock.method(subscription, "dispose");
       work.push(main.deactivate());
       return subscription;
     };
     provide(payload);
     await Promise.allSettled(work);
-    expect(subscription.dispose).toHaveBeenCalledTimes(1);
+    assert.equal(subscription.dispose.mock.callCount(), 1);
   });
-  it("releases a native icon allocation returned after its actual render retires the view", async () => {
-    provide(registry());
+  it("releases a native icon allocation returned after its actual render retires the view", async (t) => {
+    provide(registry(t));
     view = main.getOutlineView();
     await conditionPromise(() => view.symbols?.length);
     await new Promise((resolve) => lumine.views.updateDocument(resolve));
     const apply = lumine.icons.applyTo.bind(lumine.icons),
       allocations = [];
-    spyOn(lumine.icons, "applyTo").and.callFake((...args) => {
+    t.mock.method(lumine.icons, "applyTo", (...args) => {
       const allocation = apply(...args);
-      spyOn(allocation, "dispose").and.callThrough();
+      t.mock.method(allocation, "dispose");
       allocations.push(allocation);
       work.push(main.deactivate());
       return allocation;
@@ -297,8 +316,8 @@ describe("Outline service and pane lifetime audit", () => {
       view.symbols[0].icon = "flame";
       await view.update();
       await Promise.allSettled(work);
-      expect(allocations.length).toBeGreaterThan(0);
-      for (const allocation of allocations) expect(allocation.dispose).toHaveBeenCalled();
+      assert.ok(allocations.length > 0);
+      for (const allocation of allocations) assert.ok(allocation.dispose.mock.callCount() > 0);
     } finally {
       for (const allocation of allocations) allocation.dispose();
     }

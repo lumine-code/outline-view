@@ -1,3 +1,5 @@
+const { describe, beforeEach, afterEach, it } = require("node:test");
+const assert = require("node:assert/strict");
 const { Emitter, Point, Range } = require("lumine");
 
 describe("Outline cached reply across None", () => {
@@ -5,7 +7,7 @@ describe("Outline cached reply across None", () => {
   beforeEach(async () => {
     const pkg = await lumine.packages.activatePackage("language-text");
     await pkg.resourceLoadPromise;
-    jasmine.attachToDOM(lumine.workspace.getElement());
+    globalThis.attachToDOM(lumine.workspace.getElement());
     editor = await lumine.workspace.open();
     main = (await lumine.packages.activatePackage("outline-view")).mainModule;
     emitter = new Emitter();
@@ -25,7 +27,7 @@ describe("Outline cached reply across None", () => {
     editor.destroy();
   });
 
-  it("rejects an already-settled cache reply and accepts a fresh reply after restoration", async () => {
+  it("rejects an already-settled cache reply and accepts a fresh reply after restoration", async (t) => {
     const symbol = (name) => ({
       name,
       position: new Point(0, 0),
@@ -33,16 +35,26 @@ describe("Outline cached reply across None", () => {
       children: [],
     });
     const stale = [symbol("Old")];
-    const query = spyOn(registry, "getFileSymbolTree").and.resolveTo(stale);
+    const query = t.mock.method(
+      registry,
+      "getFileSymbolTree",
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(stale),
+    );
     const grammar = editor.getGrammar();
     const pending = view.populateForEditor(editor);
     editor.setGrammar(lumine.grammars.nullGrammar);
     editor.setGrammar(grammar);
     await pending;
-    expect(view.symbols).toBeNull();
+    assert.equal(view.symbols, null);
     const fresh = [symbol("Fresh")];
-    query.and.resolveTo(fresh);
+    query.mock.mockImplementation(
+      ((value) => () => {
+        return Promise.resolve(value);
+      })(fresh),
+    );
     await view.populateForEditor(editor);
-    expect(view.symbols).toBe(fresh);
+    assert.equal(view.symbols, fresh);
   });
 });
