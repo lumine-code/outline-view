@@ -131,7 +131,9 @@ describe("Outline service and pane lifetime audit", () => {
     const focused = document.activeElement;
     assert.equal(view.show(), true);
     assert.equal(lumine.workspace.paneContainerForItem(view).isVisible(), true);
-    assert.equal(view.element.querySelector("[role=status]").textContent, "Loading symbols…");
+    const loading = view.element.querySelector("[role=status]");
+    assert.equal(loading.textContent, "Loading symbols…");
+    assert.equal(loading.hasAttribute("data-loading-ready"), false);
     assert.equal(document.activeElement, focused);
     gate.resolve(symbols);
     await conditionPromise(() => view.element.querySelector("li.outline-view-entry"));

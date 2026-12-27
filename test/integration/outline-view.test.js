@@ -1431,6 +1431,9 @@ describe("outline-view", () => {
       await waitForFrames(() => names().length === 0, {
         description: "obsolete outline entries to clear before the source replies",
       });
+      const loader = view.element.querySelector(".dock-loading");
+      assert.ok(loader.hasAttribute("data-loading-ready"));
+      assert.equal(getComputedStyle(loader).animationDelay, "0s");
       registry.symbols = makeSymbolRegistry().symbols;
       complete(registry.symbols);
       await waitForFrames(() => selectedName() === "Beta", {
