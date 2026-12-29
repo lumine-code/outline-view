@@ -276,6 +276,146 @@ describe("outline-view", () => {
       await openEditorAndView();
     });
 
+    async function scrollPastCurrent(size) {
+      editor.setText(Array(size).fill("a method body").join("\n"));
+      editor.setCursorBufferPosition([size - 12, 1]);
+      registry.symbols = Array.from({ length: size }, (_, row) => ({
+        name: "method-" + row + "-" + "x".repeat(90),
+        position: new Point(row, 0),
+        range: new Range([row, 0], [row, 12]),
+        children: [],
+      }));
+      const port = view.refs.scroller;
+      port.style.cssText = "width:180px;height:180px;flex:none;overflow:auto";
+      await view.setSymbols(registry.symbols, editor);
+      assert.equal(currentName(), registry.symbols[size - 12].name);
+      port.scrollTop = 492;
+      port.scrollLeft = 35;
+      for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+      assert.ok(port.scrollTop > 400);
+      assert.ok(port.scrollLeft > 0);
+      return port;
+    }
+
+    for (const size of [96, 512]) {
+      it(`keeps both manual offsets on dock and tab returns in a ${size}-entry outline`, async (t) => {
+        const port = await scrollPastCurrent(size);
+        const dock = lumine.workspace.paneContainerForItem(view);
+        const pane = lumine.workspace.paneForItem(view);
+        const offsets = [port.scrollTop, port.scrollLeft];
+        const query = t.mock.method(registry, "getFileSymbolTree");
+        const paint = t.mock.method(view, "render");
+        const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+        for (const tab of [false, true]) {
+          if (tab)
+            pane.activateItem({
+              element: document.createElement("div"),
+              getTitle: () => "Other panel",
+              getAllowedLocations: () => ["left", "right"],
+            });
+          else dock.hide();
+          await frame();
+          port.style.height = tab ? "190px" : "220px";
+          await frame();
+          if (tab) pane.activateItem(view);
+          else dock.show();
+          for (let i = 0; i < 3; i++) {
+            await frame();
+            assert.deepEqual([port.scrollTop, port.scrollLeft], offsets, `return frame ${i}`);
+          }
+        }
+        assert.equal(query.mock.callCount(), 0);
+        assert.equal(paint.mock.callCount(), 0);
+        dock.hide();
+        editor.setCursorBufferPosition([size - 5, 1]);
+        dock.show();
+        await waitForFrames(
+          () => currentName() === registry.symbols[size - 5].name && port.scrollTop > offsets[0],
+        );
+        const current = view.currentRef.getBoundingClientRect();
+        assert.ok(current.top >= port.getBoundingClientRect().top - 1);
+        assert.ok(current.bottom <= port.getBoundingClientRect().bottom + 1);
+      });
+    }
+
+    it("follows the other editor when a split changes ownership behind the hidden dock", async () => {
+      const port = await scrollPastCurrent(96);
+      const other = lumine.workspace.buildTextEditor();
+      other.setGrammar(editor.getGrammar());
+      other.setText(editor.getText());
+      other.setCursorBufferPosition([1, 1]);
+      try {
+        const dock = lumine.workspace.paneContainerForItem(view);
+        dock.hide();
+        const split = lumine.workspace
+          .paneForItem(editor)
+          .splitRight({ items: [other], activate: false });
+        split.activate();
+        dock.show();
+        await waitForFrames(
+          () => view.activeEditor === other && currentName() === registry.symbols[1].name,
+        );
+        assert.ok(port.scrollTop < 100);
+        assert.equal(editor.getCursorBufferPosition().row, 84);
+      } finally {
+        other.destroy();
+      }
+    });
+
+    it("lets a keyboard move reveal the selected symbol immediately after reopening", async () => {
+      const port = await scrollPastCurrent(512);
+      view.hide();
+      view.show();
+      await lumine.commands.dispatch(port, "outline-view:select-next-entry");
+      assert.equal(selectedName(), registry.symbols[501].name);
+      assert.ok(port.scrollTop > 1000);
+      assert.equal(editor.getCursorBufferPosition().row, 500);
+    });
+
+    it("keeps a manual offset while a refreshed copy of the visible tree arrives after reopening", async () => {
+      const port = await scrollPastCurrent(96);
+      const offsets = [port.scrollTop, port.scrollLeft];
+      const gate = Promise.withResolvers();
+      registry.getFileSymbolTree = () => gate.promise;
+      registry.peekFileSymbolTree = () => null;
+      registry.invalidate({ editor });
+      view.hide();
+      view.show();
+      const fresh = registry.symbols.map((symbol) => ({ ...symbol }));
+      gate.resolve(fresh);
+      await waitForFrames(() => view.symbols === fresh && currentName() === fresh[84].name);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      assert.deepEqual([port.scrollTop, port.scrollLeft], offsets);
+      await view.revealInOutlineView(editor);
+      assert.ok(port.scrollTop > offsets[0]);
+    });
+
+    for (const move of [false, true]) {
+      it(`restores a delayed result after the loading state only for the same cursor (move ${move})`, async (t) => {
+        const port = await scrollPastCurrent(512);
+        const offsets = [port.scrollTop, port.scrollLeft];
+        const gate = Promise.withResolvers();
+        registry.getFileSymbolTree = () => gate.promise;
+        registry.peekFileSymbolTree = () => null;
+        t.mock.timers.enable({ apis: ["setTimeout"] });
+        registry.invalidate({ editor });
+        view.hide();
+        view.show();
+        t.mock.timers.tick(200);
+        await view.update();
+        assert.ok(view.element.querySelector(".dock-loading"));
+        if (move) editor.setCursorBufferPosition([480, 1]);
+        const fresh = registry.symbols.map((symbol) => ({ ...symbol }));
+        gate.resolve(fresh);
+        await waitForFrames(
+          () => view.symbols === fresh && currentName() === fresh[move ? 480 : 500].name,
+        );
+        for (let i = 0; i < 3; i++) await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (move) assert.ok(port.scrollTop > offsets[0]);
+        else assert.deepEqual([port.scrollTop, port.scrollLeft], offsets);
+      });
+    }
+
     for (const size of [32, 4096]) {
       it(`leaves a manually scrolled ${size}-entry outline alone while typing in one symbol`, async (t) => {
         const symbols = registry.symbols;
