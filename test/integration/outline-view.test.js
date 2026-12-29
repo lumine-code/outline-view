@@ -276,13 +276,207 @@ describe("outline-view", () => {
       await openEditorAndView();
     });
 
+    for (const size of [32, 4096]) {
+      it(`leaves a manually scrolled ${size}-entry outline alone while typing in one symbol`, async (t) => {
+        const symbols = registry.symbols;
+        for (let row = 3; row < size; row++) {
+          symbols.push({
+            name: "method" + row,
+            position: new Point(row + 10, 0),
+            range: new Range([row + 10, 0], [row + 10, 6]),
+            children: [],
+          });
+        }
+        view.refs.scroller.style.cssText = "height:120px;flex:none;overflow:auto";
+        await view.setSymbols(symbols, editor);
+        editor.setCursorBufferPosition([5, 1]);
+        assert.equal(currentName(), "gamma");
+        const blocks = view.symbolIndex.blocks;
+        const resolve = t.mock.method(view, "getClosestVisibleElementForSymbol");
+        const scroll = t.mock.method(view, "scrollEntryIntoViewIfNeeded");
+        let writes = 0;
+        const mutations = new MutationObserver((records) => (writes += records.length));
+        mutations.observe(view.refs.list, {
+          attributes: true,
+          attributeFilter: ["class"],
+          subtree: true,
+        });
+        try {
+          view.refs.scroller.scrollTop = 320;
+          assert.ok(view.refs.scroller.scrollTop > 0);
+          for (const character of "word") await editor.insertText(character);
+          editor.moveLeft();
+          editor.moveRight();
+          assert.equal(currentName(), "gamma");
+          assert.equal(resolve.mock.callCount(), 0);
+          assert.equal(scroll.mock.callCount(), 0);
+          assert.equal(writes + mutations.takeRecords().length, 0);
+          assert.ok(view.refs.scroller.scrollTop > 0);
+          assert.equal(view.symbolIndex.blocks, blocks);
+        } finally {
+          mutations.disconnect();
+        }
+        await editor.insertText("\n");
+        assert.notEqual(view.symbolIndex.blocks, blocks);
+        editor.setCursorBufferPosition([1, 1]);
+        assert.equal(currentName(), "alpha");
+        assert.ok(view.refs.scroller.scrollTop < 1);
+      });
+    }
+
+    it("finishes a coalesced render once and keeps cursor tracking live after it", async (t) => {
+      const current = t.mock.method(view, "getActiveSymbolForEditor");
+      const icons = t.mock.method(view, "updateIcons");
+      await Promise.all([view.update(), view.update(), view.update()]);
+      assert.equal(current.mock.callCount(), 1);
+      assert.equal(icons.mock.callCount(), 1);
+      editor.setCursorBufferPosition([4, 3]);
+      assert.equal(currentName(), "gamma");
+    });
+
+    for (const mode of ["dock", "tab"]) {
+      it(`suspends a hidden ${mode} and resumes with the latest document and cursor`, async (t) => {
+        const pane = lumine.workspace.paneForItem(view);
+        const other = {
+          element: document.createElement("div"),
+          getTitle: () => "Other",
+          getAllowedLocations: () => ["left", "right"],
+        };
+        if (mode === "dock") await view.hide();
+        else pane.activateItem(other);
+        const query = t.mock.method(registry, "getFileSymbolTree");
+        const current = t.mock.method(view, "getActiveSymbolForEditor");
+        const render = t.mock.method(view, "render");
+        editor.setCursorBufferPosition([4, 3]);
+        registry.invalidate({ editor });
+        const next = await lumine.workspace.open();
+        next.setText(Array(12).fill("a line").join("\n"));
+        registry.symbols = makeSymbolRegistry().symbols;
+        registry.symbols[1].children[0].name = "latest";
+        registry.invalidate({ editor: next });
+        next.setCursorBufferPosition([5, 1]);
+        await new Promise((resolve) => lumine.views.updateDocument(resolve));
+        assert.equal(query.mock.callCount(), 0);
+        assert.equal(current.mock.callCount(), 0);
+        assert.equal(render.mock.callCount(), 0);
+        assert.equal(view.show(), true);
+        await waitForFrames(() => currentName() === "latest", {
+          description: "the resumed outline to follow the new document",
+        });
+        assert.deepEqual(globalThis.callArgs(query), [[next]]);
+        assert.equal(view.activeEditor, next);
+      });
+    }
+
+    it("opens a hidden outline on reveal and waits for the requested symbol without stealing focus", async (t) => {
+      await view.hide();
+      editor.setCursorBufferPosition([5, 1]);
+      const target = document.activeElement;
+      const response = Promise.withResolvers();
+      registry.getFileSymbolTree = () => response.promise;
+      registry.peekFileSymbolTree = () => null;
+      registry.invalidate({ editor });
+      const reveal = t.mock.method(lumine.scrollbars, "reveal", () => {});
+      const pending = view.revealInOutlineView(editor);
+      assert.equal(lumine.workspace.paneContainerForItem(view).isContentVisible(), true);
+      assert.equal(reveal.mock.callCount(), 0);
+      const symbols = makeSymbolRegistry().symbols;
+      symbols[1].children[0].name = "revealed";
+      response.resolve(symbols);
+      await pending;
+      assert.equal(currentName(), "revealed");
+      assert.deepEqual(globalThis.callArgs(reveal), [[view.refs.scroller]]);
+      assert.equal(document.activeElement, target);
+    });
+
+    it("keeps collapsed branches with their own symbols across tab switches", async () => {
+      const first = registry.symbols;
+      view.setEntryCollapsed(entryNamed("Beta"), true);
+      const second = makeSymbolRegistry().symbols;
+      second[1].name = "Other class";
+      registry.symbols = second;
+      const next = await lumine.workspace.open();
+      next.setText(Array(12).fill("a line").join("\n"));
+      await waitForFrames(() => entryNamed("Other class"), {
+        description: "the second document's class to render",
+      });
+      assert.equal(entryNamed("Other class").classList.contains("collapsed"), false);
+      assert.ok(entryNamed("gamma").offsetHeight > 0);
+      registry.symbols = first;
+      lumine.workspace.paneForItem(editor).activateItem(editor);
+      await waitForFrames(() => entryNamed("Beta"), {
+        description: "the first document's class to render",
+      });
+      assert.equal(entryNamed("Beta").classList.contains("collapsed"), true);
+      assert.equal(entryNamed("gamma").offsetHeight, 0);
+    });
+
+    it("ignores an old branch between changing the document and painting its replacement", async (t) => {
+      const stale = entryNamed("Beta").querySelector(".name-inner");
+      const next = await lumine.workspace.open(undefined, { activateItem: false });
+      next.setText(Array(12).fill("a line").join("\n"));
+      registry.symbols = makeSymbolRegistry().symbols;
+      registry.symbols[1].name = "Replacement";
+      const activate = t.mock.method(view, "activateSymbol", () => {});
+      lumine.workspace.paneForItem(next).activateItem(next);
+      stale.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      view.activateSelectedEntry();
+      assert.equal(activate.mock.callCount(), 0);
+      await waitForFrames(() => entryNamed("Replacement"), {
+        description: "the active editor's replacement outline",
+      });
+      entryNamed("Replacement")
+        .querySelector(".name-inner")
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      assert.equal(activate.mock.callCount(), 1);
+      assert.equal(activate.mock.calls[0].arguments[0], registry.symbols[1]);
+    });
+
+    it("retires the hidden outline's wait and ignores an old reply after reopening", async (t) => {
+      editor.setCursorBufferPosition([1, 1]);
+      const pending = Promise.withResolvers();
+      const request = t.mock.method(registry, "getFileSymbolTree", () => pending.promise);
+      const obsolete = view.populateForEditor(editor);
+      await view.hide();
+      await obsolete;
+      const latest = makeSymbolRegistry().symbols;
+      latest[0].name = "latest";
+      registry.symbols = latest;
+      request.mock.mockImplementation(async () => latest);
+      view.show();
+      await waitForFrames(() => currentName() === "latest", {
+        description: "the new response to be rendered",
+      });
+      pending.resolve(makeSymbolRegistry().symbols);
+      await flushMicrotasks();
+      assert.equal(currentName(), "latest");
+      assert.equal(view.symbols, latest);
+    });
+
+    it("never clears the old highlight or opens an old row while replacing the same document's tree", async (t) => {
+      editor.setCursorBufferPosition([1, 1]);
+      const stale = entryNamed("alpha").querySelector(".name-inner");
+      const fresh = makeSymbolRegistry().symbols;
+      fresh[1].children[0].name = "replacement";
+      const activate = t.mock.method(view, "activateSymbol", () => {});
+      const painting = view.setSymbols(fresh, editor);
+      editor.setCursorBufferPosition([5, 1]);
+      stale.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      assert.equal(activate.mock.callCount(), 0);
+      assert.equal(currentName(), "alpha");
+      await painting;
+      assert.equal(currentName(), "replacement");
+    });
+
     it("navigates, collapses and searches a large outline by symbol identity", async () => {
       const root = registry.symbols[1];
       const child = root.children[0];
       root.children = Array.from({ length: 5000 }, (_, i) => ({ ...child, name: "method" + i }));
       view.refs.scroller.style.cssText = "height:180px;flex:none;overflow:auto";
+      view.refs.scroller.style.setProperty("--tree-view-indent-size", "17px");
       await view.setSymbols([root], editor);
       assert.ok(names().length < 80);
+      assert.equal(getComputedStyle(entryNamed("method0")).marginLeft, "17px");
       view.moveToIndex(-1);
       assert.equal(selectedName(), "method4999");
       view.collapseSelectedEntry();

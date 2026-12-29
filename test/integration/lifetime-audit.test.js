@@ -268,6 +268,8 @@ describe("Outline service and pane lifetime audit", () => {
     const buffer = editor.getBuffer();
     const before = buffer.emitter.listenerCountForEventName("did-apply-changes");
     view = main.getOutlineView();
+    assert.equal(buffer.emitter.listenerCountForEventName("did-apply-changes"), before);
+    view.show();
     assert.ok(buffer.emitter.listenerCountForEventName("did-apply-changes") > before);
     await view.destroy();
     assert.equal(buffer.emitter.listenerCountForEventName("did-apply-changes"), before);
@@ -292,6 +294,7 @@ describe("Outline service and pane lifetime audit", () => {
   it("releases a native icon allocation returned after its actual render retires the view", async (t) => {
     provide(registry(t));
     view = main.getOutlineView();
+    view.show();
     await conditionPromise(() => view.symbols?.length);
     await new Promise((resolve) => lumine.views.updateDocument(resolve));
     const apply = lumine.icons.applyTo.bind(lumine.icons),

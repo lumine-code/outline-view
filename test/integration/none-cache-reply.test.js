@@ -18,6 +18,7 @@ describe("Outline cached reply across None", () => {
     };
     edge = main.consumeSymbolRegistry(registry);
     view = main.getOutlineView();
+    view.show();
     await view.populateForEditor(editor);
   });
   afterEach(async () => {

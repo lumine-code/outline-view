@@ -45,6 +45,10 @@ Commands available in `.outline-view`:
 - `outline-view:toggle-search-focus`: move focus between the search field and the symbol tree,
 - `outline-view:unfocus`: return focus to the workspace center.
 
+## Usage
+
+Moving the cursor within one symbol leaves a manually scrolled outline in place. Run `outline-view:reveal-in-outline-view` to show the panel and expand the current symbol's ancestors. The panel pauses cursor tracking and symbol requests while its dock is hidden or another tab covers it.
+
 ## Customization
 
 The outline appearance can be tweaked from your `styles.css`:

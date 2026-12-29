@@ -183,7 +183,7 @@ describe("outline-view real symbol registry integration", () => {
     const tree = view.symbols;
     const rendered = Array.from(breadcrumbs.view.symbolContent.children);
     for (const character of "    ") {
-      editor.insertText(character);
+      await editor.insertText(character);
       assert.equal(currentName(), "inner");
       assert.deepEqual(breadcrumbs.names(), ["Outer", "inner"]);
       assert.equal(view.symbols, tree);
@@ -205,6 +205,35 @@ describe("outline-view real symbol registry integration", () => {
       description: "the fresh parsed tree to replace the tracked coordinates",
     });
     assert.deepEqual(breadcrumbs.names(), ["Outer", "inner"]);
+  });
+
+  it("keeps a collapsed class when a fresh syntax tree follows edits above it", async () => {
+    const outer = () =>
+      Array.from(view.element.querySelectorAll(".name-inner"))
+        .find((element) => element.textContent === "Outer")
+        ?.closest("li");
+    const previous = view.symbols;
+    assert.equal(view.setEntryCollapsed(outer(), true), true);
+    editor.setCursorBufferPosition([0, 0]);
+    await editor.insertText("\n");
+    await editor.whenGrammarSettled();
+    await registry.getFileSymbolTree(editor);
+    await waitForFrames(
+      () =>
+        view.symbols?.length &&
+        view.symbols !== previous &&
+        view.symbolForElement(outer()) === view.symbols[0],
+      {
+        description: "the shifted class to render after the source refresh",
+      },
+    );
+    assert.equal(view.symbols[0].position.row, 1);
+    assert.equal(outer().classList.contains("collapsed"), true);
+    editor.setCursorBufferPosition([3, 5]);
+    assert.equal(currentName(), "Outer");
+    await view.revealInOutlineView(editor);
+    assert.equal(outer().classList.contains("collapsed"), false);
+    assert.equal(currentName(), "inner");
   });
 
   it("navigates real symbols and retires a withdrawn provider generation", async () => {
@@ -456,6 +485,10 @@ describe("outline-view real symbol registry integration", () => {
     const breadcrumbs = await openBreadcrumbs();
     const filePath = breadcrumbs.view.fileContent.textContent;
     const { source, id } = await registerSource();
+    await waitForFrames(() => names().includes("inner") && breadcrumbs.names().includes("inner"), {
+      description: "the initial Tree-sitter result in both views before the source switch",
+    });
+    assert.equal(registry.getDocumentSourceState(editor).source.id, "symbol-tree-sitter");
     source.mode = "pending";
     registry.setDocumentSource(editor, id);
     await waitForFrames(
