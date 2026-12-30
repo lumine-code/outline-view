@@ -372,6 +372,156 @@ describe("outline-view", () => {
       assert.equal(editor.getCursorBufferPosition().row, 500);
     });
 
+    it("loads only the final editor when the outline tab and document change together", async (t) => {
+      const next = await lumine.workspace.open(undefined, { activateItem: false });
+      next.setText(Array(256).fill("a method body").join("\n"));
+      next.setCursorBufferPosition([230, 1]);
+      await next.whenGrammarSettled();
+      const panel = lumine.workspace.paneForItem(view);
+      panel.activateItem({
+        element: document.createElement("div"),
+        getTitle: () => "Other panel",
+        getAllowedLocations: () => ["left", "right"],
+      });
+      registry.invalidate({ editor });
+      const symbols = Array.from({ length: 256 }, (_, row) => ({
+        name: "target-" + row,
+        position: new Point(row, 0),
+        range: new Range([row, 0], [row, 12]),
+        children: [],
+      }));
+      const query = t.mock.method(registry, "getFileSymbolTree", async () => symbols);
+      t.mock.method(registry, "peekFileSymbolTree", (target) => (target === next ? symbols : null));
+      const publish = t.mock.method(view, "setSymbols");
+      const render = t.mock.method(view, "render");
+      const mount = t.mock.method(view, "mountSymbol");
+      view.refs.scroller.style.cssText = "height:180px;flex:none;overflow:auto";
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      panel.activateItem(view);
+      lumine.workspace.paneForItem(next).activateItem(next, { activatePane: true });
+      const target = lumine.views.getView(next);
+      target.focus();
+      await flushMicrotasks();
+      assert.equal(currentName(), "target-230", "update the old small tree before paint");
+      for (let frame = 1; frame <= 2; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        assert.equal(currentName(), "target-230", "current row on frame " + frame);
+        const row = view.currentRef.getBoundingClientRect();
+        const port = view.refs.scroller.getBoundingClientRect();
+        assert.ok(
+          row.height > 0 && row.top >= port.top - 1 && row.bottom <= port.bottom + 1,
+          "the destination should be in view on frame " + frame,
+        );
+        assert.ok(target.contains(document.activeElement), "the editor should keep focus");
+        assert.ok(
+          !view.element.querySelector(".dock-loading"),
+          "the cached list should stay visible",
+        );
+      }
+      assert.equal(query.mock.callCount(), 1);
+      assert.ok(query.mock.calls[0].arguments[0] === next, "only the final editor needs a query");
+      const mounted = mount.mock.calls.map(({ arguments: [row] }) => row.symbol.position.row);
+      assert.equal(mounted.filter((index) => index === 230).length, 1);
+      assert.ok(
+        mounted.every((index) => index > 128),
+        "mount only the destination window",
+      );
+      assert.equal(publish.mock.callCount(), 1);
+      assert.equal(render.mock.callCount(), 1);
+    });
+
+    it("skips a cancelled dock return and keeps a cached empty tree out of loading", async (t) => {
+      const dock = lumine.workspace.paneContainerForItem(view);
+      dock.hide();
+      registry.invalidate({ editor });
+      const gate = Promise.withResolvers();
+      const empty = [];
+      t.after(() => gate.resolve(empty));
+      const query = t.mock.method(registry, "getFileSymbolTree", () => gate.promise);
+      registry.peekFileSymbolTree = () => empty;
+      dock.show();
+      dock.hide();
+      await flushMicrotasks();
+      assert.equal(query.mock.callCount(), 0);
+      editor.setText("changed while hidden");
+      const render = t.mock.method(view, "render");
+      dock.show();
+      await flushMicrotasks();
+      assert.equal(render.mock.callCount(), 1);
+      assert.equal(view.element.querySelector("background-tips").textContent, "No symbols");
+      const pending = view.symbolRequests.get(editor);
+      gate.resolve(empty);
+      await pending.ready;
+      assert.equal(view.element.querySelector("background-tips").textContent, "No symbols");
+      assert.equal(query.mock.callCount(), 1);
+    });
+
+    it("refills a stale virtual list before paint and retains the confirmed rows", async (t) => {
+      await scrollPastCurrent(512);
+      const previous = view.currentRef;
+      const next = await lumine.workspace.open(undefined, { activateItem: false });
+      next.setText(editor.getText());
+      next.setCursorBufferPosition([423, 1]);
+      await next.whenGrammarSettled();
+      const panel = lumine.workspace.paneForItem(view);
+      const queued = view.update();
+      panel.activateItem({
+        element: document.createElement("div"),
+        getTitle: () => "Other panel",
+        getAllowedLocations: () => ["left", "right"],
+      });
+      assert.ok(previous.isConnected, "hiding alone should keep the mounted window");
+      lumine.workspace.paneForItem(next).activateItem(next);
+      await queued;
+      assert.ok(!view.viewport, "a queued write must not recreate the old list while hidden");
+      assert.ok(!previous.isConnected, "the previous file should no longer need layout");
+      const symbols = registry.symbols.map((symbol, i) => ({ ...symbol, name: "next-" + i }));
+      const gate = Promise.withResolvers();
+      t.after(() => gate.resolve(symbols));
+      registry.peekFileSymbolTree = () => symbols;
+      registry.getFileSymbolTree = () => gate.promise;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      panel.activateItem(view);
+      await flushMicrotasks();
+      assert.equal(currentName(), "next-423", "the cache should be visible before the next frame");
+      const current = view.currentRef;
+      const pending = view.symbolRequests.get(next);
+      gate.resolve(symbols);
+      await pending.ready;
+      for (let frame = 1; frame <= 2; frame++) {
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        assert.ok(view.currentRef === current, "retain the same row on frame " + frame);
+        const row = current.getBoundingClientRect();
+        const port = view.refs.scroller.getBoundingClientRect();
+        assert.ok(row.height > 0 && row.top >= port.top - 1 && row.bottom <= port.bottom + 1);
+      }
+    });
+
+    it("refreshes a reused array when the registry invalidates its cached tree", async (t) => {
+      const next = await lumine.workspace.open(undefined, { activateItem: false });
+      next.setText(editor.getText());
+      next.setCursorBufferPosition([5, 1]);
+      await next.whenGrammarSettled();
+      const symbols = makeSymbolRegistry().symbols;
+      const gate = Promise.withResolvers();
+      t.after(() => gate.resolve(symbols));
+      registry.peekFileSymbolTree = () => symbols;
+      registry.getFileSymbolTree = () => gate.promise;
+      lumine.workspace.paneForItem(next).activateItem(next);
+      const pending = view.symbolRequests.get(next);
+      await view.pendingUpdate.completed;
+      assert.equal(currentName(), "gamma");
+      gate.resolve(symbols);
+      await pending.ready;
+      const child = symbols[1].children[0];
+      child.name = "renamed";
+      child.range.end.row = 4;
+      registry.invalidate({ editor: next });
+      await view.symbolRequests.get(next).ready;
+      assert.deepEqual(names(), ["alpha", "Beta", "renamed"]);
+      assert.equal(currentName(), "Beta");
+    });
+
     it("keeps a manual offset while a refreshed copy of the visible tree arrives after reopening", async () => {
       const port = await scrollPastCurrent(96);
       const offsets = [port.scrollTop, port.scrollLeft];
