@@ -55,6 +55,9 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  /* Match the opaque panel so Chromium can scroll the list independently.
+     A translucent panel already supplies its own background. */
+  background-color: rgb(from var(--tree-view-background-color) r g b / round(down, alpha, 1));
 }
 
 .outline-view.with-ellipsis-strategy ul.outline-list-root.outline-list {
